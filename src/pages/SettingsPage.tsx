@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
 import {
+  Code2,
   Copy,
   Database,
+  Download,
   ExternalLink,
   FolderSync,
   Plus,
-  RotateCcw,
   Save,
   Trash2,
   Upload,
 } from 'lucide-react';
+import codeGsRaw from '../../apps_script/Code.gs?raw';
 import { useApp } from '../context/AppContext';
 import { DriveFolderConfig, SchoolSettings } from '../types/bthq';
 import { clampScore } from '../utils/formatters';
@@ -28,17 +30,13 @@ export const SettingsPage: React.FC = () => {
     saveSchoolSettings,
     syncDriveFolders,
     initRemoteSheets,
-    resetDemoData,
     showToast,
   } = useApp();
 
   const [form, setForm] = useState<SchoolSettings>(() => ({ ...db.settings }));
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
 
-  const readFileAsDataUrl = (
-    file: File,
-    onDone: (dataUrl: string) => void
-  ) => {
+  const readFileAsDataUrl = (file: File, onDone: (dataUrl: string) => void) => {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -59,21 +57,21 @@ export const SettingsPage: React.FC = () => {
     readFileAsDataUrl(file, (url) => {
       setForm((prev) => ({ ...prev, [field]: url }));
       setProgress({ pct: 100, label: `${label} siap disimpan` });
-      window.setTimeout(() => setProgress(null), 400);
+      window.setTimeout(() => setProgress(null), 350);
     });
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setProgress({ pct: 25, label: 'Menyimpan identitas & konfigurasi sekolah…' });
-    await new Promise((r) => setTimeout(r, 150));
-    setProgress({ pct: 70, label: 'Menerapkan favicon & sinkronisasi Google Sheets…' });
+    await new Promise((r) => setTimeout(r, 140));
+    setProgress({ pct: 70, label: 'Menerapkan favicon & menyimpan ke Spreadsheet…' });
     await saveSchoolSettings({
       ...form,
       rootDriveFolderId: extractDriveId(form.rootDriveFolderId),
     });
     setProgress({ pct: 100, label: 'Pengaturan tersimpan' });
-    await new Promise((r) => setTimeout(r, 320));
+    await new Promise((r) => setTimeout(r, 280));
     setProgress(null);
   };
 
@@ -108,33 +106,36 @@ export const SettingsPage: React.FC = () => {
 
   const handleSyncDrive = async () => {
     setProgress({ pct: 20, label: 'Memeriksa folder root Google Drive…' });
-    await new Promise((r) => setTimeout(r, 180));
-    setProgress({ pct: 65, label: 'Membuat & memetakan subfolder Drive via Apps Script…' });
+    await new Promise((r) => setTimeout(r, 150));
+    setProgress({ pct: 65, label: 'Membuat & memetakan folder Drive via Apps Script…' });
     const rootId = extractDriveId(form.rootDriveFolderId);
     const updated = await syncDriveFolders(rootId, form.driveFolders);
     setForm((prev) => ({ ...prev, rootDriveFolderId: rootId, driveFolders: updated }));
-    setProgress({ pct: 100, label: 'Sinkronisasi folder Google Drive selesai' });
-    await new Promise((r) => setTimeout(r, 320));
+    setProgress({ pct: 100, label: 'Selesai memproses folder Drive' });
+    await new Promise((r) => setTimeout(r, 280));
     setProgress(null);
   };
 
-  const ogMetaSnippet = `<link rel="icon" href="${form.faviconUrl || './favicon.svg'}" />
-<meta property="og:type" content="website" />
-<meta property="og:title" content="${form.ogTitle}" />
-<meta property="og:description" content="${form.ogDescription}" />
-<meta property="og:url" content="${form.canonicalUrl}" />
-<meta property="og:image" content="${form.canonicalUrl.replace(/\/$/, '')}/og-preview.png" />
-<meta property="og:image:width" content="1200" />
-<meta property="og:image:height" content="630" />
-<meta name="twitter:card" content="summary_large_image" />`;
-
-  const copySnippet = async () => {
+  const copyCodeGs = async () => {
     try {
-      await navigator.clipboard.writeText(ogMetaSnippet);
-      showToast('success', 'Snippet meta tag WhatsApp & Favicon berhasil disalin.');
+      await navigator.clipboard.writeText(codeGsRaw);
+      showToast('success', 'Seluruh kode Code.gs berhasil disalin ke clipboard.');
     } catch {
-      showToast('info', 'Salin manual snippet dari kotak di bawah.');
+      showToast('info', 'Salin manual kode dari kotak Code.gs di bawah.');
     }
+  };
+
+  const downloadCodeGs = () => {
+    const blob = new Blob([codeGsRaw], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'Code.gs';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast('success', 'File Code.gs berhasil diunduh.');
   };
 
   return (
@@ -145,8 +146,8 @@ export const SettingsPage: React.FC = () => {
             Pengaturan Superadmin
           </h1>
           <p className="text-sm text-slate-600 dark:text-sky-200/80">
-            Atur identitas sekolah, logo, favicon runtime, preview link WhatsApp, folder Google
-            Drive, dan koneksi Apps Script.
+            Kelola identitas sekolah, logo, favicon, preview link WhatsApp, folder Google Drive,
+            koneksi Spreadsheet (3 sheet), serta salin/unduh kode Code.gs.
           </p>
         </div>
 
@@ -304,13 +305,11 @@ export const SettingsPage: React.FC = () => {
       {/* 2. LOGO SEKOLAH, FAVICON & PREVIEW LINK WA */}
       <section className="prism-glass rounded-2xl p-5 sm:p-6 space-y-5">
         <h2 className="text-base font-bold text-slate-900 dark:text-sky-50 border-b border-sky-200/60 dark:border-cyan-900/50 pb-2.5">
-          02. Logo Sekolah, Favicon Runtime &amp; Preview Link WhatsApp
+          02. Logo Sekolah, Favicon &amp; Preview Link WhatsApp
         </h2>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left Form Inputs */}
           <div className="lg:col-span-7 space-y-4">
-            {/* Logo Sekolah */}
             <div className="flex items-center gap-4">
               <img
                 src={form.logoUrl || './pwa-192x192.png'}
@@ -320,14 +319,14 @@ export const SettingsPage: React.FC = () => {
               />
               <div className="flex-1 space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-                  Logo Sekolah (URL atau Unggah Gambar)
+                  Logo Sekolah (URL atau Unggah)
                 </label>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={form.logoUrl}
                     onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
-                    placeholder="./pwa-192x192.png atau https://..."
+                    placeholder="./pwa-192x192.png"
                     className="flex-1 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2 text-xs text-slate-900 dark:text-sky-50"
                   />
                   <label className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-sky-800 dark:text-cyan-200 cursor-pointer whitespace-nowrap">
@@ -344,7 +343,6 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Favicon Aplikasi */}
             <div className="flex items-center gap-4">
               <img
                 src={form.faviconUrl || './favicon.svg'}
@@ -354,7 +352,7 @@ export const SettingsPage: React.FC = () => {
               />
               <div className="flex-1 space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-                  Favicon Tab Browser (Aktif Langsung Saat Disimpan)
+                  Favicon Tab Browser
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -378,11 +376,10 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* WhatsApp OG Preview Fields */}
             <div className="space-y-3 pt-2 border-t border-sky-200/60 dark:border-cyan-900/50">
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-                  Judul Preview Link WA (og:title)
+                  Judul Preview Link WhatsApp
                 </label>
                 <input
                   type="text"
@@ -394,7 +391,7 @@ export const SettingsPage: React.FC = () => {
 
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-                  Deskripsi Preview Link WA (og:description)
+                  Deskripsi Preview Link WhatsApp
                 </label>
                 <textarea
                   rows={2}
@@ -407,13 +404,13 @@ export const SettingsPage: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-                    URL Domain Final (GitHub Pages / Custom)
+                    Domain Web (Otomatis dari GitHub Actions)
                   </label>
                   <input
                     type="url"
                     value={form.canonicalUrl}
                     onChange={(e) => setForm({ ...form, canonicalUrl: e.target.value })}
-                    placeholder="https://namauser.github.io/bthq-smart-grade/"
+                    placeholder="https://muhrasul523.github.io/sdit01wi/"
                     className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2 text-xs text-slate-900 dark:text-sky-50"
                   />
                 </div>
@@ -443,16 +440,15 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Right Live WhatsApp Card Simulation & Meta Snippet */}
           <div className="lg:col-span-5 space-y-3">
             <p className="text-xs font-semibold text-slate-600 dark:text-sky-200">
-              Simulasi Tampilan Preview Link di WhatsApp
+              Pratinjau Kartu Tautan WhatsApp
             </p>
             <div className="overflow-hidden rounded-2xl border border-sky-200/80 dark:border-cyan-800/50 bg-white dark:bg-slate-900 shadow-sm">
               <div className="aspect-[1200/630] w-full bg-sky-950 overflow-hidden">
                 <img
                   src={form.ogImageUrl || './og-preview.png'}
-                  alt="Preview OG WhatsApp"
+                  alt="Preview WhatsApp"
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
@@ -465,43 +461,28 @@ export const SettingsPage: React.FC = () => {
                   {form.ogDescription}
                 </p>
                 <p className="font-score text-[10px] text-sky-700 dark:text-cyan-300 truncate pt-0.5">
-                  {form.canonicalUrl}
+                  {form.canonicalUrl || 'Otomatis mengikuti alamat GitHub Pages / Custom Domain'}
                 </p>
               </div>
             </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-slate-600 dark:text-sky-200">
-                  Meta Tag Statis untuk index.html
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void copySnippet()}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 dark:text-cyan-300 hover:underline cursor-pointer"
-                >
-                  <Copy className="h-3 w-3" />
-                  <span>Salin Tag</span>
-                </button>
-              </div>
-              <pre className="font-score text-[10px] leading-relaxed p-3 rounded-xl bg-slate-950 text-cyan-200 overflow-x-auto">
-                {ogMetaSnippet}
-              </pre>
-            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              Saat Anda melakukan push ke GitHub, workflow otomatis mengisi alamat domain final,
+              file CNAME (jika variabel <span className="font-score">CUSTOM_DOMAIN</span> diisi),
+              dan tag gambar besar WhatsApp tanpa perlu edit manual.
+            </p>
           </div>
         </div>
       </section>
 
-      {/* 3. DAFTAR FOLDER GOOGLE DRIVE & PENAMAANNYA */}
+      {/* 3. FOLDER GOOGLE DRIVE */}
       <section className="prism-glass rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-              03. Manajemen Folder Google Drive &amp; Pola Penamaan File
+              03. Folder Google Drive &amp; Pola Penamaan Arsip
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Apps Script akan memastikan folder tersedia di Google Drive dan menyimpan ID/tautan ke
-              Google Sheets.
+              Atur daftar folder Drive beserta format nama file arsip PDF rapor.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -520,20 +501,20 @@ export const SettingsPage: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-xl border border-teal-400/70 bg-teal-600/15 px-3.5 py-2 text-xs font-bold text-teal-800 dark:text-teal-200 hover:bg-teal-600/25 cursor-pointer whitespace-nowrap"
             >
               <FolderSync className="h-4 w-4" />
-              <span>Sinkronisasi Folder Drive</span>
+              <span>Buat / Perbarui Folder Drive</span>
             </button>
           </div>
         </div>
 
         <div className="space-y-1.5 max-w-2xl">
           <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-            ID atau Link Folder Induk Google Drive (Opsional — kosongkan untuk buat di Root Drive)
+            ID atau Link Folder Induk Google Drive
           </label>
           <input
             type="text"
             value={form.rootDriveFolderId}
             onChange={(e) => setForm({ ...form, rootDriveFolderId: e.target.value })}
-            placeholder="Tempel URL folder Drive (https://drive.google.com/drive/folders/...) atau ID folder"
+            placeholder="Tempel link folder Drive (https://drive.google.com/drive/folders/...) atau ID folder"
             className="font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-xs text-slate-900 dark:text-sky-50"
           />
         </div>
@@ -542,7 +523,7 @@ export const SettingsPage: React.FC = () => {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
-                <th className="py-2.5 pr-3">Kode / Label</th>
+                <th className="py-2.5 pr-3">Label</th>
                 <th className="py-2.5 px-3">Nama Folder di Drive</th>
                 <th className="py-2.5 px-3">Pola Penamaan File</th>
                 <th className="py-2.5 px-3">Tautan Folder</th>
@@ -566,9 +547,7 @@ export const SettingsPage: React.FC = () => {
                     <input
                       type="text"
                       value={folder.folderName}
-                      onChange={(e) =>
-                        updateDriveFolder(folder.id, { folderName: e.target.value })
-                      }
+                      onChange={(e) => updateDriveFolder(folder.id, { folderName: e.target.value })}
                       className="font-score w-full min-w-[170px] rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 py-1.5 text-slate-900 dark:text-sky-50"
                     />
                   </td>
@@ -594,7 +573,7 @@ export const SettingsPage: React.FC = () => {
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     ) : (
-                      <span className="text-slate-400">Belum disinkron</span>
+                      <span className="text-slate-400">Belum dibuat</span>
                     )}
                   </td>
                   <td className="py-3 px-3">
@@ -621,15 +600,15 @@ export const SettingsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* 4. KONEKSI GOOGLE APPS SCRIPT & RESET DEMO */}
+      {/* 4. KONEKSI APPS SCRIPT */}
       <section className="prism-glass rounded-2xl p-5 sm:p-6 space-y-4">
         <h2 className="text-base font-bold text-slate-900 dark:text-sky-50 border-b border-sky-200/60 dark:border-cyan-900/50 pb-2.5">
-          04. Koneksi Backend Google Apps Script (Google Sheets)
+          04. Koneksi Google Apps Script (Struktur 3 Sheet Ringkas)
         </h2>
 
         <div className="space-y-1.5">
           <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-            URL Web App Google Apps Script (Opsional override dari VITE_GAS_WEB_APP_URL)
+            URL Web App Google Apps Script (akhiran /exec)
           </label>
           <input
             type="url"
@@ -639,8 +618,9 @@ export const SettingsPage: React.FC = () => {
             className="font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-xs text-slate-900 dark:text-sky-50"
           />
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Pengiriman data menggunakan <span className="font-score">POST text/plain;charset=utf-8</span>{' '}
-            untuk menghindari kendala CORS preflight pada Google Apps Script Web App.
+            Spreadsheet hanya menggunakan 3 sheet: <strong className="font-score">PENGATURAN</strong>,{' '}
+            <strong className="font-score">DATA_SEKOLAH</strong> (Guru, Kelas/Kelompok, Siswa), dan{' '}
+            <strong className="font-score">NILAI_BTHQ</strong>.
           </p>
         </div>
 
@@ -651,18 +631,48 @@ export const SettingsPage: React.FC = () => {
             className="inline-flex items-center gap-2 rounded-xl border border-sky-300/80 dark:border-cyan-700/60 bg-sky-50/90 dark:bg-sky-950/60 px-4 py-2.5 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer"
           >
             <Database className="h-4 w-4" />
-            <span>Inisialisasi Sheet Otomatis di Google Sheets</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={resetDemoData}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-300/80 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            <RotateCcw className="h-4 w-4" />
-            <span>Reset Data Demo Lokal</span>
+            <span>Siapkan 3 Sheet Otomatis di Spreadsheet</span>
           </button>
         </div>
+      </section>
+
+      {/* 5. KODE CODE.GS SIAP SALIN & UNDUH */}
+      <section className="prism-glass rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
+          <div className="space-y-0.5">
+            <h2 className="inline-flex items-center gap-2 text-base font-bold text-slate-900 dark:text-sky-50">
+              <Code2 className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
+              <span>05. Kode Google Apps Script (Code.gs)</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Salin atau unduh langsung file <span className="font-score">Code.gs</span> lengkap untuk
+              ditempel di editor Apps Script Google Sheets Anda.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void copyCodeGs()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-300/80 dark:border-cyan-700/60 bg-white/90 dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-50 cursor-pointer whitespace-nowrap"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>Salin Code.gs</span>
+            </button>
+            <button
+              type="button"
+              onClick={downloadCodeGs}
+              className="prism-cta inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white cursor-pointer whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Download Code.gs</span>
+            </button>
+          </div>
+        </div>
+
+        <pre className="font-score max-h-[380px] overflow-auto rounded-xl bg-slate-950 p-4 text-[11px] leading-relaxed text-cyan-100 border border-cyan-900/50 select-all">
+          {codeGsRaw}
+        </pre>
       </section>
     </form>
   );

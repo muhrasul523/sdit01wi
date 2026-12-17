@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
+  CheckCircle2,
   ClipboardEdit,
   FileText,
+  FolderKanban,
   Search,
-  UserPlus,
-  CheckCircle2,
-  AlertTriangle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { calculateOverallAssessment } from '../utils/formatters';
@@ -20,6 +20,7 @@ export const DashboardPage: React.FC = () => {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [groupFilter, setGroupFilter] = useState<string>('all');
 
   useEffect(() => {
     setIsSearching(true);
@@ -30,13 +31,23 @@ export const DashboardPage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
+  const isSuperadmin = currentUser?.role === 'superadmin';
+
+  const scopedGroups = useMemo(() => {
+    const active = db.groups.filter((g) => g.active);
+    if (isSuperadmin) return active;
+    return active.filter((g) => g.teacherId === currentUser?.id);
+  }, [db.groups, isSuperadmin, currentUser?.id]);
+
   const scopedStudents = useMemo(() => {
-    if (!currentUser || currentUser.role === 'superadmin') {
-      return db.students.filter((s) => s.active);
-    }
-    const mine = db.students.filter((s) => s.active && s.teacherId === currentUser.id);
-    return mine.length > 0 ? mine : db.students.filter((s) => s.active);
-  }, [db.students, currentUser]);
+    const allowedGroupIds = new Set(scopedGroups.map((g) => g.id));
+    const active = db.students.filter((s) => s.active);
+    const list = isSuperadmin
+      ? active
+      : active.filter((s) => allowedGroupIds.has(s.groupId) || s.teacherId === currentUser?.id);
+    if (groupFilter === 'all') return list;
+    return list.filter((s) => s.groupId === groupFilter);
+  }, [db.students, scopedGroups, isSuperadmin, currentUser?.id, groupFilter]);
 
   const rows = useMemo(() => {
     return scopedStudents.map((student) => {
@@ -88,8 +99,8 @@ export const DashboardPage: React.FC = () => {
   }, [rows, statusFilter, debouncedQuery]);
 
   return (
-    <div className="space-y-6">
-      {/* Page Intro */}
+    <div className="space-y-5">
+      {/* Intro Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-sky-50">
@@ -106,28 +117,28 @@ export const DashboardPage: React.FC = () => {
             to="/people"
             className="inline-flex items-center gap-2 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/80 dark:bg-slate-900/70 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-sky-100 hover:bg-sky-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
           >
-            <UserPlus className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
-            <span>Kelola Siswa</span>
+            <FolderKanban className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
+            <span>Kelola Kelas &amp; Siswa</span>
           </Link>
           <Link
             to="/rapor"
             className="prism-cta inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap"
           >
             <FileText className="h-4 w-4" />
-            <span>Buka Rapor</span>
+            <span>Lihat Rapor</span>
           </Link>
         </div>
       </div>
 
       {/* 4-Column Tabular KPI Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4" aria-label="Metrik Utama">
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4" aria-label="Ringkasan Angka">
         <div className="prism-glass rounded-2xl p-4 sm:p-5 space-y-1.5">
-          <p className="text-xs font-medium text-slate-500 dark:text-sky-300/80">Siswa Aktif</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-sky-300/80">Kelas / Kelompok</p>
           <p className="font-score text-2xl sm:text-3xl font-bold text-slate-900 dark:text-sky-50">
-            {kpi.total}
+            {scopedGroups.length}
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {db.teachers.filter((t) => t.active).length} pengajar aktif
+            {kpi.total} siswa aktif
           </p>
         </div>
 
@@ -137,12 +148,12 @@ export const DashboardPage: React.FC = () => {
             {kpi.gradedCount}/{kpi.total}
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Semester {db.settings.semester}
+            Mapel BTHQ · Semester {db.settings.semester}
           </p>
         </div>
 
         <div className="prism-glass rounded-2xl p-4 sm:p-5 space-y-1.5">
-          <p className="text-xs font-medium text-slate-500 dark:text-sky-300/80">Rata-rata BTHQ</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-sky-300/80">Rata-rata Nilai</p>
           <p className="font-score text-2xl sm:text-3xl font-bold text-teal-700 dark:text-teal-300">
             {kpi.avg.toFixed(1)}
           </p>
@@ -160,22 +171,38 @@ export const DashboardPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Student Progress Directory */}
+      {/* Student Progress Table */}
       <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          {/* Live Search */}
-          <div className="relative flex-1 max-w-md">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama siswa, NIS, kelas, atau halaqah…"
-              className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-950/70 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-sky-50 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
-            />
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
+            <div className="relative flex-1 max-w-md">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari nama siswa, NIS, atau kelompok…"
+                className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-950/70 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-sky-50 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+              />
+            </div>
+
+            {scopedGroups.length > 0 && (
+              <select
+                value={groupFilter}
+                onChange={(e) => setGroupFilter(e.target.value)}
+                aria-label="Pilih kelas atau kelompok"
+                className="rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-950/70 px-3.5 py-2.5 text-xs font-semibold text-slate-800 dark:text-sky-100"
+              >
+                <option value="all">Semua Kelas / Kelompok</option>
+                {scopedGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g.gradeLevel})
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
-          {/* Interactive Segmented Filter */}
           <div className="flex items-center gap-1 p-1 rounded-xl bg-sky-100/70 dark:bg-slate-900/80 border border-sky-200/60 dark:border-cyan-900/50 overflow-x-auto">
             {(
               [
@@ -203,15 +230,15 @@ export const DashboardPage: React.FC = () => {
 
         {isSearching ? (
           <div className="py-10 flex justify-center">
-            <DotsElasticLoader label="Menyaring daftar siswa…" />
+            <DotsElasticLoader label="Mencari data siswa…" />
           </div>
         ) : filteredRows.length === 0 ? (
           <div className="py-12 text-center space-y-2">
             <p className="text-sm font-semibold text-slate-700 dark:text-sky-100">
-              Tidak ada siswa yang sesuai dengan filter saat ini.
+              Belum ada siswa yang ditampilkan.
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Ubah kata kunci pencarian atau tambahkan siswa baru di menu Data Siswa &amp; Guru.
+              Buat kelas/kelompok terlebih dahulu lalu tambahkan siswa di menu Kelas, Siswa &amp; Guru.
             </p>
           </div>
         ) : (

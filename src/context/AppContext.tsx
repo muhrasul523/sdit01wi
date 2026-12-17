@@ -1,19 +1,23 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { SEED_DATABASE } from '../data/seedData';
-import { gasApi, getEffectiveGasUrl, loadLocalDatabase, saveLocalDatabase } from '../services/gasApi';
+import { INITIAL_DATABASE } from '../data/seedData';
+import { gasApi, getEffectiveGasUrl, loadLocalStore, saveLocalStore } from '../services/gasApi';
 import {
   AppDatabase,
+  ClassGroup,
   DriveFolderConfig,
   NameCaseMode,
   PredicateRule,
   RubricItem,
   SchoolSettings,
-  SidebarStyle,
   StudentAssessment,
   StudentRecord,
   TeacherUser,
 } from '../types/bthq';
-import { applyRuntimeBranding, sanitizePhoneDigits } from '../utils/formatters';
+import {
+  applyRuntimeBranding,
+  calculateOverallAssessment,
+  sanitizePhoneDigits,
+} from '../utils/formatters';
 
 interface ToastNotice {
   id: string;
@@ -26,19 +30,19 @@ interface AppContextValue {
   currentUser: TeacherUser | null;
   isDark: boolean;
   setIsDark: (dark: boolean) => void;
-  sidebarStyle: SidebarStyle;
-  setSidebarStyle: (style: SidebarStyle) => void;
   isBooting: boolean;
-  isConnectedGas: boolean;
+  isConnectedRemote: boolean;
   effectiveGasUrl: string;
   toast: ToastNotice | null;
   showToast: (tone: ToastNotice['tone'], message: string) => void;
   clearToast: () => void;
-  loginWithWa: (rawWa: string) => Promise<{ ok: boolean; message: string }>;
+  loginWithCredential: (rawInput: string) => Promise<{ ok: boolean; message: string }>;
   logout: () => void;
   setNameCaseMode: (mode: NameCaseMode) => void;
   upsertTeacher: (teacher: TeacherUser) => Promise<void>;
   deleteTeacher: (teacherId: string) => Promise<void>;
+  upsertGroup: (group: ClassGroup) => Promise<void>;
+  deleteGroup: (groupId: string) => Promise<void>;
   upsertStudent: (student: StudentRecord) => Promise<void>;
   deleteStudent: (studentId: string) => Promise<void>;
   saveAssessment: (assessment: StudentAssessment) => Promise<void>;
@@ -46,24 +50,23 @@ interface AppContextValue {
   saveSchoolSettings: (settings: SchoolSettings) => Promise<void>;
   syncDriveFolders: (rootFolderId: string, folders: DriveFolderConfig[]) => Promise<DriveFolderConfig[]>;
   initRemoteSheets: () => Promise<void>;
-  resetDemoData: () => void;
 }
 
-const THEME_KEY = 'bthq_theme_dark_v1';
-const SIDEBAR_KEY = 'bthq_sidebar_style_v1';
-const SESSION_KEY = 'bthq_session_user_v1';
+const THEME_KEY = 'bthq_theme_dark_v2';
+const SESSION_KEY = 'bthq_session_user_v2';
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<AppDatabase>(() => {
-    const cached = loadLocalDatabase();
-    if (!cached) return SEED_DATABASE;
+    const cached = loadLocalStore();
+    if (!cached) return INITIAL_DATABASE;
     return {
-      ...SEED_DATABASE,
+      ...INITIAL_DATABASE,
       ...cached,
+      groups: Array.isArray(cached.groups) ? cached.groups : INITIAL_DATABASE.groups,
       settings: {
-        ...SEED_DATABASE.settings,
+        ...INITIAL_DATABASE.settings,
         ...(cached.settings || {}),
       },
     };
@@ -84,11 +87,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
   });
 
-  const [sidebarStyle, setSidebarStyleState] = useState<SidebarStyle>(() => {
-    const saved = localStorage.getItem(SIDEBAR_KEY);
-    return saved === 'stack3d' ? 'stack3d' : 'workspaces';
-  });
-
   const [isBooting, setIsBooting] = useState(true);
   const [toast, setToast] = useState<ToastNotice | null>(null);
 
@@ -97,7 +95,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [db.settings.gasWebAppUrlOverride]
   );
 
-  const isConnectedGas = Boolean(effectiveGasUrl);
+  const isConnectedRemote = Boolean(effectiveGasUrl);
 
   const showToast = useCallback((tone: ToastNotice['tone'], message: string) => {
     setToast({ id: String(Date.now()), tone, message });
@@ -107,11 +105,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 4200);
+    const timer = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // Apply Dark Mode class to <html>
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) {
@@ -122,23 +119,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem(THEME_KEY, String(isDark));
   }, [isDark]);
 
-  // Persist sidebar style
-  const setSidebarStyle = useCallback((style: SidebarStyle) => {
-    setSidebarStyleState(style);
-    localStorage.setItem(SIDEBAR_KEY, style);
-  }, []);
-
   const setIsDark = useCallback((dark: boolean) => {
     setIsDarkState(dark);
   }, []);
 
-  // Persist DB to localStorage & apply runtime favicon / meta branding
   useEffect(() => {
-    saveLocalDatabase(db);
+    saveLocalStore(db);
     applyRuntimeBranding(db.settings);
   }, [db]);
 
-  // Initial boot & optional remote bootstrap sync
   useEffect(() => {
     let active = true;
     const boot = async () => {
@@ -149,6 +138,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setDb((prev) => ({
               ...prev,
               ...res.data,
+              groups: Array.isArray(res.data?.groups) ? res.data.groups : prev.groups,
               settings: {
                 ...prev.settings,
                 ...(res.data?.settings || {}),
@@ -157,11 +147,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }));
           }
         }
-      } catch (err) {
-        console.warn('Gagal memuat data dari Google Apps Script, memakai cache lokal:', err);
+      } catch {
+        // Tetap tampilkan data tersimpan bila jaringan sementara terputus
       } finally {
         if (active) {
-          window.setTimeout(() => setIsBooting(false), 320);
+          window.setTimeout(() => setIsBooting(false), 280);
         }
       }
     };
@@ -171,11 +161,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [effectiveGasUrl]);
 
-  const loginWithWa = useCallback(
-    async (rawWa: string): Promise<{ ok: boolean; message: string }> => {
-      const digits = sanitizePhoneDigits(rawWa);
+  const loginWithCredential = useCallback(
+    async (rawInput: string): Promise<{ ok: boolean; message: string }> => {
+      const trimmed = rawInput.trim();
+
+      // Aturan khusus: Superadmin masuk cukup mengetik "." tanpa nomor WA
+      if (trimmed === '.') {
+        const superUser =
+          db.teachers.find((t) => t.role === 'superadmin') || {
+            id: 'usr-super-1',
+            name: 'ADMIN SEKOLAH',
+            waNumber: '',
+            role: 'superadmin' as const,
+            halaqah: 'Pengelola Utama',
+            active: true,
+            createdAt: new Date().toISOString(),
+          };
+        setCurrentUser(superUser);
+        localStorage.setItem(SESSION_KEY, JSON.stringify(superUser));
+        return { ok: true, message: `Selamat datang, ${superUser.name}.` };
+      }
+
+      // Untuk Guru wajib menggunakan nomor WA angka 0-9
+      const digits = sanitizePhoneDigits(trimmed);
       if (digits.length < 9) {
-        return { ok: false, message: 'Nomor WhatsApp minimal 9 digit angka.' };
+        return { ok: false, message: 'Masukkan nomor WhatsApp yang valid (minimal 9 angka).' };
       }
 
       if (effectiveGasUrl) {
@@ -183,31 +193,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const res = await gasApi.loginByWa(effectiveGasUrl, digits);
           if (res.ok && res.data) {
             if (!res.data.active) {
-              return { ok: false, message: 'Akun Anda sedang dinonaktifkan oleh Superadmin.' };
+              return { ok: false, message: 'Akun Anda sedang nonaktif. Silakan hubungi admin sekolah.' };
             }
             setCurrentUser(res.data);
             localStorage.setItem(SESSION_KEY, JSON.stringify(res.data));
             return { ok: true, message: `Selamat datang, ${res.data.name}.` };
           }
-          return { ok: false, message: res.message || 'Nomor WA tidak terdaftar di Google Sheets.' };
-        } catch (err) {
           return {
             ok: false,
-            message: err instanceof Error ? err.message : 'Gagal menghubungi server Apps Script.',
+            message: res.message || 'Nomor WhatsApp belum terdaftar. Silakan hubungi admin sekolah.',
+          };
+        } catch {
+          return {
+            ok: false,
+            message: 'Tidak dapat terhubung ke layanan sekolah. Periksa koneksi internet Anda.',
           };
         }
       }
 
-      // Demo local lookup
-      const found = db.teachers.find((t) => sanitizePhoneDigits(t.waNumber) === digits);
+      const found = db.teachers.find(
+        (t) => t.role !== 'superadmin' && sanitizePhoneDigits(t.waNumber) === digits
+      );
       if (!found) {
         return {
           ok: false,
-          message: 'Nomor WhatsApp tidak ditemukan. Gunakan nomor terdaftar atau akun demo di bawah.',
+          message: 'Nomor WhatsApp belum terdaftar. Silakan hubungi admin sekolah.',
         };
       }
       if (!found.active) {
-        return { ok: false, message: 'Akun guru ini sedang nonaktif. Hubungi Superadmin.' };
+        return { ok: false, message: 'Akun Anda sedang nonaktif. Silakan hubungi admin sekolah.' };
       }
       setCurrentUser(found);
       localStorage.setItem(SESSION_KEY, JSON.stringify(found));
@@ -221,15 +235,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.removeItem(SESSION_KEY);
   }, []);
 
-  const setNameCaseMode = useCallback(
-    (mode: NameCaseMode) => {
-      setDb((prev) => ({
-        ...prev,
-        settings: { ...prev.settings, nameCaseMode: mode },
-      }));
-    },
-    []
-  );
+  const setNameCaseMode = useCallback((mode: NameCaseMode) => {
+    setDb((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, nameCaseMode: mode },
+    }));
+  }, []);
 
   const upsertTeacher = useCallback(
     async (teacher: TeacherUser) => {
@@ -244,8 +255,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : [...prev.teachers, cleanTeacher];
         return { ...prev, teachers };
       });
-      const res = await gasApi.saveTeacher(effectiveGasUrl, cleanTeacher);
-      showToast(res.ok ? 'success' : 'error', res.message);
+      try {
+        const res = await gasApi.saveTeacher(effectiveGasUrl, cleanTeacher);
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menyimpan data guru. Periksa koneksi internet Anda.');
+      }
     },
     [effectiveGasUrl, showToast]
   );
@@ -256,8 +271,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         teachers: prev.teachers.filter((t) => t.id !== teacherId),
       }));
-      const res = await gasApi.deleteTeacher(effectiveGasUrl, teacherId);
-      showToast(res.ok ? 'success' : 'error', res.message);
+      try {
+        const res = await gasApi.deleteTeacher(effectiveGasUrl, teacherId);
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menghapus data guru. Periksa koneksi internet Anda.');
+      }
+    },
+    [effectiveGasUrl, showToast]
+  );
+
+  const upsertGroup = useCallback(
+    async (group: ClassGroup) => {
+      setDb((prev) => {
+        const exists = prev.groups.some((g) => g.id === group.id);
+        const groups = exists
+          ? prev.groups.map((g) => (g.id === group.id ? group : g))
+          : [...prev.groups, group];
+        // Perbarui nama kelas/halaqah pada siswa yang terhubung ke kelompok ini
+        const students = prev.students.map((st) =>
+          st.groupId === group.id
+            ? {
+                ...st,
+                className: group.gradeLevel,
+                halaqah: group.name,
+                teacherId: group.teacherId,
+              }
+            : st
+        );
+        return { ...prev, groups, students };
+      });
+      try {
+        const res = await gasApi.saveGroup(effectiveGasUrl, group);
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menyimpan data kelas/kelompok.');
+      }
+    },
+    [effectiveGasUrl, showToast]
+  );
+
+  const deleteGroup = useCallback(
+    async (groupId: string) => {
+      setDb((prev) => ({
+        ...prev,
+        groups: prev.groups.filter((g) => g.id !== groupId),
+      }));
+      try {
+        const res = await gasApi.deleteGroup(effectiveGasUrl, groupId);
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menghapus data kelas/kelompok.');
+      }
     },
     [effectiveGasUrl, showToast]
   );
@@ -275,8 +340,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : [...prev.students, cleanStudent];
         return { ...prev, students };
       });
-      const res = await gasApi.saveStudent(effectiveGasUrl, cleanStudent);
-      showToast(res.ok ? 'success' : 'error', res.message);
+      try {
+        const res = await gasApi.saveStudent(effectiveGasUrl, cleanStudent);
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menyimpan data siswa.');
+      }
     },
     [effectiveGasUrl, showToast]
   );
@@ -292,8 +361,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           assessments: nextAssessments,
         };
       });
-      const res = await gasApi.deleteStudent(effectiveGasUrl, studentId);
-      showToast(res.ok ? 'success' : 'error', res.message);
+      try {
+        const res = await gasApi.deleteStudent(effectiveGasUrl, studentId);
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menghapus data siswa.');
+      }
     },
     [effectiveGasUrl, showToast]
   );
@@ -305,6 +378,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAt: new Date().toISOString(),
         updatedBy: currentUser?.name || assessment.updatedBy,
       };
+      const student = db.students.find((s) => s.id === stamped.studentId);
+      const group = db.groups.find((g) => g.id === (stamped.groupId || student?.groupId));
+      const summary = calculateOverallAssessment(stamped, db.rubricItems, db.predicateRules);
+
       setDb((prev) => ({
         ...prev,
         assessments: {
@@ -312,10 +389,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           [stamped.studentId]: stamped,
         },
       }));
-      const res = await gasApi.saveAssessment(effectiveGasUrl, stamped);
-      showToast(res.ok ? 'success' : 'error', res.message);
+
+      try {
+        const res = await gasApi.saveAssessment(effectiveGasUrl, stamped, {
+          nis: student?.nis || '',
+          studentName: student?.name || '',
+          groupName: group?.name || student?.halaqah || '',
+          teacherId: group?.teacherId || student?.teacherId || '',
+          tilawahAvg: summary.tilawahAvg,
+          tahfidzAvg: summary.tahfidzAvg,
+          aspekAvg: summary.aspekAvg,
+          overallAvg: summary.overallAvg,
+          predicateLetter: summary.predicate.letter,
+        });
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menyimpan nilai. Periksa koneksi internet Anda.');
+      }
     },
-    [currentUser?.name, effectiveGasUrl, showToast]
+    [currentUser?.name, db.groups, db.predicateRules, db.rubricItems, db.students, effectiveGasUrl, showToast]
   );
 
   const saveRubricConfig = useCallback(
@@ -325,8 +417,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         rubricItems: items,
         predicateRules: rules,
       }));
-      const res = await gasApi.saveRubric(effectiveGasUrl, items, rules);
-      showToast(res.ok ? 'success' : 'error', res.message);
+      try {
+        const res = await gasApi.saveRubric(effectiveGasUrl, items, rules);
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menyimpan rubrik penilaian.');
+      }
     },
     [effectiveGasUrl, showToast]
   );
@@ -335,8 +431,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (settings: SchoolSettings) => {
       setDb((prev) => ({ ...prev, settings }));
       const nextUrl = getEffectiveGasUrl(settings.gasWebAppUrlOverride);
-      const res = await gasApi.saveSettings(nextUrl, settings);
-      showToast(res.ok ? 'success' : 'error', res.message);
+      try {
+        const res = await gasApi.saveSettings(nextUrl, settings);
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menyimpan pengaturan sekolah.');
+      }
     },
     [showToast]
   );
@@ -345,14 +445,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (rootFolderId: string, folders: DriveFolderConfig[]) => {
       const res = await gasApi.syncDriveFolders(effectiveGasUrl, rootFolderId, folders);
       const updated = res.data || folders;
-      setDb((prev) => ({
-        ...prev,
-        settings: {
-          ...prev.settings,
-          rootDriveFolderId: rootFolderId,
-          driveFolders: updated,
-        },
-      }));
+      if (res.ok) {
+        setDb((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            rootDriveFolderId: rootFolderId,
+            driveFolders: updated,
+          },
+        }));
+      }
       showToast(res.ok ? 'success' : 'error', res.message);
       return updated;
     },
@@ -361,26 +463,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const initRemoteSheets = useCallback(async () => {
     if (!effectiveGasUrl) {
-      showToast('info', 'Masukkan URL Web App Google Apps Script terlebih dahulu.');
+      showToast('info', 'Masukkan URL Web App Apps Script terlebih dahulu.');
       return;
     }
     try {
       const res = await gasApi.initDatabase(effectiveGasUrl);
-      if (res.ok) {
-        showToast('success', res.message);
-      } else {
-        showToast('error', res.message);
-      }
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Gagal inisialisasi Google Sheets.');
+      showToast(res.ok ? 'success' : 'error', res.message);
+    } catch {
+      showToast('error', 'Gagal menyiapkan sheet. Pastikan URL Web App sudah benar dan aktif.');
     }
   }, [effectiveGasUrl, showToast]);
-
-  const resetDemoData = useCallback(() => {
-    setDb(SEED_DATABASE);
-    saveLocalDatabase(SEED_DATABASE);
-    showToast('info', 'Data contoh lokal berhasil dikembalikan ke kondisi awal.');
-  }, [showToast]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -388,19 +480,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentUser,
       isDark,
       setIsDark,
-      sidebarStyle,
-      setSidebarStyle,
       isBooting,
-      isConnectedGas,
+      isConnectedRemote,
       effectiveGasUrl,
       toast,
       showToast,
       clearToast,
-      loginWithWa,
+      loginWithCredential,
       logout,
       setNameCaseMode,
       upsertTeacher,
       deleteTeacher,
+      upsertGroup,
+      deleteGroup,
       upsertStudent,
       deleteStudent,
       saveAssessment,
@@ -408,26 +500,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveSchoolSettings,
       syncDriveFolders,
       initRemoteSheets,
-      resetDemoData,
     }),
     [
       db,
       currentUser,
       isDark,
       setIsDark,
-      sidebarStyle,
-      setSidebarStyle,
       isBooting,
-      isConnectedGas,
+      isConnectedRemote,
       effectiveGasUrl,
       toast,
       showToast,
       clearToast,
-      loginWithWa,
+      loginWithCredential,
       logout,
       setNameCaseMode,
       upsertTeacher,
       deleteTeacher,
+      upsertGroup,
+      deleteGroup,
       upsertStudent,
       deleteStudent,
       saveAssessment,
@@ -435,7 +526,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveSchoolSettings,
       syncDriveFolders,
       initRemoteSheets,
-      resetDemoData,
     ]
   );
 

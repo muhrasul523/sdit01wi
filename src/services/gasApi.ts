@@ -1,6 +1,7 @@
 import {
   ApiResponse,
   AppDatabase,
+  ClassGroup,
   DriveFolderConfig,
   PredicateRule,
   RubricItem,
@@ -10,7 +11,7 @@ import {
   TeacherUser,
 } from '../types/bthq';
 
-const STORAGE_DB_KEY = 'bthq_smart_grade_db_v1';
+const STORAGE_DB_KEY = 'bthq_smart_grade_store_v2';
 
 export function getEffectiveGasUrl(overrideUrl?: string): string {
   const envUrl = (import.meta.env.VITE_GAS_WEB_APP_URL || '').trim();
@@ -18,7 +19,7 @@ export function getEffectiveGasUrl(overrideUrl?: string): string {
   return runtimeUrl || envUrl;
 }
 
-export function loadLocalDatabase(): AppDatabase | null {
+export function loadLocalStore(): AppDatabase | null {
   try {
     const raw = localStorage.getItem(STORAGE_DB_KEY);
     if (!raw) return null;
@@ -28,19 +29,15 @@ export function loadLocalDatabase(): AppDatabase | null {
   }
 }
 
-export function saveLocalDatabase(db: AppDatabase): void {
+export function saveLocalStore(db: AppDatabase): void {
   try {
     localStorage.setItem(STORAGE_DB_KEY, JSON.stringify(db));
   } catch (err) {
-    console.warn('Gagal menyimpan cache lokal:', err);
+    console.warn('Penyimpanan perangkat penuh:', err);
   }
 }
 
-/**
- * Send POST request to Google Apps Script Web App using text/plain;charset=utf-8
- * to strictly avoid CORS preflight OPTIONS errors on Apps Script Web Apps.
- */
-async function postToGas<T>(
+async function postToService<T>(
   gasUrl: string,
   action: string,
   payload: Record<string, unknown>
@@ -54,7 +51,7 @@ async function postToGas<T>(
   });
 
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status}: Gagal menghubungi Google Apps Script.`);
+    throw new Error('Layanan penyimpanan sekolah sedang tidak dapat dijangkau. Coba lagi sebentar.');
   }
 
   const json = (await res.json()) as {
@@ -65,8 +62,8 @@ async function postToGas<T>(
 
   return {
     ok: Boolean(json.ok),
-    mode: 'gas',
-    message: json.message || (json.ok ? 'Berhasil sinkron ke Google Sheets.' : 'Gagal memproses di Apps Script.'),
+    connected: true,
+    message: json.message || (json.ok ? 'Data berhasil disimpan.' : 'Permintaan belum berhasil diproses.'),
     data: json.data,
   };
 }
@@ -75,74 +72,92 @@ export const gasApi = {
   async initDatabase(gasUrl: string): Promise<ApiResponse<AppDatabase>> {
     if (!gasUrl) {
       return {
-        ok: true,
-        mode: 'demo',
-        message: 'Mode Demo Lokal aktif. Isi URL Apps Script untuk sinkronisasi Google Sheets.',
+        ok: false,
+        connected: false,
+        message: 'Alamat layanan penyimpanan belum diisi pada Pengaturan Sekolah.',
       };
     }
-    return postToGas<AppDatabase>(gasUrl, 'initDatabase', {});
+    return postToService<AppDatabase>(gasUrl, 'initDatabase', {});
   },
 
   async fetchBootstrap(gasUrl: string): Promise<ApiResponse<Partial<AppDatabase>>> {
     if (!gasUrl) {
-      return {
-        ok: true,
-        mode: 'demo',
-        message: 'Menggunakan data lokal Mode Demo.',
-      };
+      return { ok: true, connected: false, message: 'Memuat data tersimpan.' };
     }
-    return postToGas<Partial<AppDatabase>>(gasUrl, 'getBootstrapData', {});
+    return postToService<Partial<AppDatabase>>(gasUrl, 'getBootstrapData', {});
   },
 
   async loginByWa(gasUrl: string, waNumber: string): Promise<ApiResponse<TeacherUser>> {
     if (!gasUrl) {
-      return {
-        ok: true,
-        mode: 'demo',
-        message: 'Verifikasi lokal Mode Demo.',
-      };
+      return { ok: true, connected: false, message: 'Memeriksa akun terdaftar.' };
     }
-    return postToGas<TeacherUser>(gasUrl, 'loginByWa', { waNumber });
+    return postToService<TeacherUser>(gasUrl, 'loginByWa', { waNumber });
   },
 
   async saveTeacher(gasUrl: string, teacher: TeacherUser): Promise<ApiResponse<TeacherUser>> {
     if (!gasUrl) {
-      return { ok: true, mode: 'demo', message: 'Data guru tersimpan di perangkat (Mode Demo).', data: teacher };
+      return { ok: true, connected: false, message: 'Data guru berhasil disimpan.', data: teacher };
     }
-    return postToGas<TeacherUser>(gasUrl, 'saveTeacher', { teacher });
+    return postToService<TeacherUser>(gasUrl, 'saveTeacher', { teacher });
   },
 
   async deleteTeacher(gasUrl: string, teacherId: string): Promise<ApiResponse> {
     if (!gasUrl) {
-      return { ok: true, mode: 'demo', message: 'Guru dihapus dari data lokal (Mode Demo).' };
+      return { ok: true, connected: false, message: 'Data guru berhasil dihapus.' };
     }
-    return postToGas(gasUrl, 'deleteTeacher', { teacherId });
+    return postToService(gasUrl, 'deleteTeacher', { teacherId });
+  },
+
+  async saveGroup(gasUrl: string, group: ClassGroup): Promise<ApiResponse<ClassGroup>> {
+    if (!gasUrl) {
+      return { ok: true, connected: false, message: 'Data kelas/kelompok berhasil disimpan.', data: group };
+    }
+    return postToService<ClassGroup>(gasUrl, 'saveGroup', { group });
+  },
+
+  async deleteGroup(gasUrl: string, groupId: string): Promise<ApiResponse> {
+    if (!gasUrl) {
+      return { ok: true, connected: false, message: 'Data kelas/kelompok berhasil dihapus.' };
+    }
+    return postToService(gasUrl, 'deleteGroup', { groupId });
   },
 
   async saveStudent(gasUrl: string, student: StudentRecord): Promise<ApiResponse<StudentRecord>> {
     if (!gasUrl) {
-      return { ok: true, mode: 'demo', message: 'Data siswa tersimpan di perangkat (Mode Demo).', data: student };
+      return { ok: true, connected: false, message: 'Data siswa berhasil disimpan.', data: student };
     }
-    return postToGas<StudentRecord>(gasUrl, 'saveStudent', { student });
+    return postToService<StudentRecord>(gasUrl, 'saveStudent', { student });
   },
 
   async deleteStudent(gasUrl: string, studentId: string): Promise<ApiResponse> {
     if (!gasUrl) {
-      return { ok: true, mode: 'demo', message: 'Siswa dihapus dari data lokal (Mode Demo).' };
+      return { ok: true, connected: false, message: 'Data siswa berhasil dihapus.' };
     }
-    return postToGas(gasUrl, 'deleteStudent', { studentId });
+    return postToService(gasUrl, 'deleteStudent', { studentId });
   },
 
-  async saveAssessment(gasUrl: string, assessment: StudentAssessment): Promise<ApiResponse<StudentAssessment>> {
-    if (!gasUrl) {
-      return {
-        ok: true,
-        mode: 'demo',
-        message: 'Nilai BTHQ tersimpan lokal (Mode Demo).',
-        data: assessment,
-      };
+  async saveAssessment(
+    gasUrl: string,
+    assessment: StudentAssessment,
+    summaryMeta?: {
+      nis: string;
+      studentName: string;
+      groupName: string;
+      teacherId: string;
+      tilawahAvg: number;
+      tahfidzAvg: number;
+      aspekAvg: number;
+      overallAvg: number;
+      predicateLetter: string;
     }
-    return postToGas<StudentAssessment>(gasUrl, 'saveAssessment', { assessment });
+  ): Promise<ApiResponse<StudentAssessment>> {
+    if (!gasUrl) {
+      return { ok: true, connected: false, message: 'Nilai BTHQ berhasil disimpan.', data: assessment };
+    }
+    return postToService<StudentAssessment>(gasUrl, 'saveAssessment', {
+      assessment,
+      summaryMeta,
+    });
   },
 
   async saveRubric(
@@ -151,16 +166,16 @@ export const gasApi = {
     predicateRules: PredicateRule[]
   ): Promise<ApiResponse> {
     if (!gasUrl) {
-      return { ok: true, mode: 'demo', message: 'Rubrik & skala predikat tersimpan lokal (Mode Demo).' };
+      return { ok: true, connected: false, message: 'Aturan penilaian berhasil disimpan.' };
     }
-    return postToGas(gasUrl, 'saveRubric', { rubricItems, predicateRules });
+    return postToService(gasUrl, 'saveRubric', { rubricItems, predicateRules });
   },
 
   async saveSettings(gasUrl: string, settings: SchoolSettings): Promise<ApiResponse<SchoolSettings>> {
     if (!gasUrl) {
-      return { ok: true, mode: 'demo', message: 'Pengaturan sekolah tersimpan lokal (Mode Demo).', data: settings };
+      return { ok: true, connected: false, message: 'Pengaturan sekolah berhasil disimpan.', data: settings };
     }
-    return postToGas<SchoolSettings>(gasUrl, 'saveSettings', { settings });
+    return postToService<SchoolSettings>(gasUrl, 'saveSettings', { settings });
   },
 
   async syncDriveFolders(
@@ -169,19 +184,13 @@ export const gasApi = {
     folders: DriveFolderConfig[]
   ): Promise<ApiResponse<DriveFolderConfig[]>> {
     if (!gasUrl) {
-      const simulated = folders.map((f) => ({
-        ...f,
-        folderId: f.folderId || `demo-drv-${f.key.toLowerCase()}`,
-        folderUrl: f.folderUrl || `https://drive.google.com/drive/folders/demo-${f.key.toLowerCase()}`,
-      }));
       return {
-        ok: true,
-        mode: 'demo',
-        message: 'Simulasi struktur folder Drive berhasil (Mode Demo). Sambungkan URL Apps Script untuk membuat folder nyata di Google Drive.',
-        data: simulated,
+        ok: false,
+        connected: false,
+        message: 'Isi URL Web App Apps Script terlebih dahulu agar folder Google Drive dapat dibuat otomatis.',
       };
     }
-    return postToGas<DriveFolderConfig[]>(gasUrl, 'syncDriveFolders', { rootFolderId, folders });
+    return postToService<DriveFolderConfig[]>(gasUrl, 'syncDriveFolders', { rootFolderId, folders });
   },
 
   async archiveReportHtml(
@@ -199,15 +208,11 @@ export const gasApi = {
   ): Promise<ApiResponse<{ fileId: string; fileUrl: string }>> {
     if (!gasUrl) {
       return {
-        ok: true,
-        mode: 'demo',
-        message: 'Mode Demo: Gunakan tombol Cetak / Simpan PDF di browser. Sambungkan Apps Script untuk arsip otomatis ke Google Drive.',
-        data: {
-          fileId: `demo-pdf-${payload.studentId}`,
-          fileUrl: '',
-        },
+        ok: false,
+        connected: false,
+        message: 'Layanan arsip dokumen belum terhubung. Gunakan tombol Cetak / Simpan PDF.',
       };
     }
-    return postToGas<{ fileId: string; fileUrl: string }>(gasUrl, 'archiveReportPdf', payload);
+    return postToService<{ fileId: string; fileUrl: string }>(gasUrl, 'archiveReportPdf', payload);
   },
 };

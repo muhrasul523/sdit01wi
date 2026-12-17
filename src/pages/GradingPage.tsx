@@ -29,10 +29,33 @@ const TILAWAH_LEVEL_PRESETS = [
 export const GradingPage: React.FC = () => {
   const { db, currentUser, saveAssessment } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
+  const isSuperadmin = currentUser?.role === 'superadmin';
 
-  const activeStudents = useMemo(() => db.students.filter((s) => s.active), [db.students]);
-  const selectedStudentId =
-    searchParams.get('student') || activeStudents[0]?.id || '';
+  const scopedGroups = useMemo(() => {
+    const active = db.groups.filter((g) => g.active);
+    if (isSuperadmin) return active;
+    return active.filter((g) => g.teacherId === currentUser?.id);
+  }, [db.groups, isSuperadmin, currentUser?.id]);
+
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
+
+  const activeStudents = useMemo(() => {
+    const allowedGroupIds = new Set(scopedGroups.map((g) => g.id));
+    const list = db.students.filter((s) => {
+      if (!s.active) return false;
+      if (!isSuperadmin && !allowedGroupIds.has(s.groupId) && s.teacherId !== currentUser?.id) {
+        return false;
+      }
+      if (selectedGroupId !== 'all' && s.groupId !== selectedGroupId) return false;
+      return true;
+    });
+    return list;
+  }, [db.students, scopedGroups, isSuperadmin, currentUser?.id, selectedGroupId]);
+
+  const paramStudent = searchParams.get('student');
+  const selectedStudent =
+    activeStudents.find((s) => s.id === paramStudent) || activeStudents[0] || null;
+  const selectedStudentId = selectedStudent?.id || '';
 
   const [draft, setDraft] = useState<StudentAssessment | null>(null);
   const [highlightLow, setHighlightLow] = useState(true);
@@ -56,13 +79,12 @@ export const GradingPage: React.FC = () => {
   );
 
   useEffect(() => {
-    if (!selectedStudentId) {
+    if (!selectedStudent) {
       setDraft(null);
       return;
     }
-    const existing = db.assessments[selectedStudentId];
+    const existing = db.assessments[selectedStudent.id];
     if (existing) {
-      // Ensure any newly added active rubric items appear in the form
       const mergedTilawah = tilawahRubrics.map((rub) => {
         const found = existing.tilawahScores.find((s) => s.rubricId === rub.id);
         return found || { rubricId: rub.id, score: 85, passed: true };
@@ -73,13 +95,16 @@ export const GradingPage: React.FC = () => {
       });
       setDraft({
         ...existing,
+        groupId: selectedStudent.groupId || existing.groupId,
+        subject: existing.subject || 'BTHQ',
         tilawahScores: mergedTilawah,
         aspekScores: mergedAspek,
       });
     } else {
       setDraft(
         createEmptyAssessment(
-          selectedStudentId,
+          selectedStudent.id,
+          selectedStudent.groupId,
           db.rubricItems,
           db.settings.semester,
           db.settings.academicYear,
@@ -88,7 +113,7 @@ export const GradingPage: React.FC = () => {
       );
     }
   }, [
-    selectedStudentId,
+    selectedStudent,
     db.assessments,
     db.rubricItems,
     db.settings.semester,
@@ -137,7 +162,11 @@ export const GradingPage: React.FC = () => {
           if (item.rubricId !== rubricId) return item;
           const nextScore = patch.score !== undefined ? clampScore(patch.score) : item.score;
           const nextPassed =
-            patch.passed !== undefined ? patch.passed : patch.score !== undefined ? nextScore >= kkm : item.passed;
+            patch.passed !== undefined
+              ? patch.passed
+              : patch.score !== undefined
+                ? nextScore >= kkm
+                : item.passed;
           return { ...item, ...patch, score: nextScore, passed: nextPassed };
         }),
       };
@@ -173,7 +202,7 @@ export const GradingPage: React.FC = () => {
   };
 
   const addSurah = () => {
-    const label = newSurahName.trim() || `Surah ${((draft?.tahfidzSurahs.length || 0) + 1)}`;
+    const label = newSurahName.trim() || `Surah ${(draft?.tahfidzSurahs.length || 0) + 1}`;
     setDraft((prev) => {
       if (!prev) return prev;
       return {
@@ -216,7 +245,11 @@ export const GradingPage: React.FC = () => {
           if (item.rubricId !== rubricId) return item;
           const nextScore = patch.score !== undefined ? clampScore(patch.score) : item.score;
           const nextPassed =
-            patch.passed !== undefined ? patch.passed : patch.score !== undefined ? nextScore >= kkm : item.passed;
+            patch.passed !== undefined
+              ? patch.passed
+              : patch.score !== undefined
+                ? nextScore >= kkm
+                : item.passed;
           return { ...item, ...patch, score: nextScore, passed: nextPassed };
         }),
       };
@@ -225,12 +258,12 @@ export const GradingPage: React.FC = () => {
 
   const handleSave = async () => {
     if (!draft) return;
-    setSaveProgress(18);
-    await new Promise((r) => setTimeout(r, 150));
-    setSaveProgress(58);
+    setSaveProgress(22);
+    await new Promise((r) => setTimeout(r, 120));
+    setSaveProgress(65);
     await saveAssessment(draft);
     setSaveProgress(100);
-    await new Promise((r) => setTimeout(r, 320));
+    await new Promise((r) => setTimeout(r, 260));
     setSaveProgress(null);
   };
 
@@ -238,20 +271,23 @@ export const GradingPage: React.FC = () => {
     return (
       <div className="prism-glass rounded-2xl p-8 text-center space-y-3">
         <p className="text-base font-bold text-slate-900 dark:text-sky-50">
-          Belum ada siswa aktif untuk dinilai.
+          Belum ada siswa pada kelas/kelompok yang dipilih.
+        </p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Tambahkan kelas/kelompok dan siswa terlebih dahulu untuk mulai mengisi nilai BTHQ.
         </p>
         <Link
           to="/people"
           className="prism-cta inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white"
         >
-          Tambah Siswa Terlebih Dahulu
+          Buka Kelas &amp; Siswa
         </Link>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="space-y-1">
@@ -259,8 +295,8 @@ export const GradingPage: React.FC = () => {
             Input Penilaian BTHQ
           </h1>
           <p className="text-sm text-slate-600 dark:text-sky-200/80">
-            Skala nilai 0–100 · KKM <span className="font-score font-semibold">{kkm}</span> · Predikat
-            huruf terhitung otomatis.
+            Mata Pelajaran: <strong>BTHQ</strong> · Skala 0–100 · KKM{' '}
+            <span className="font-score font-semibold">{kkm}</span>
           </p>
         </div>
 
@@ -269,14 +305,14 @@ export const GradingPage: React.FC = () => {
             checked={highlightLow}
             onChange={setHighlightLow}
             label="Sorot Nilai < KKM"
-            ariaLabel="Aktifkan sorotan neon untuk nilai di bawah KKM"
+            ariaLabel="Sorot nilai di bawah KKM"
           />
           <Link
             to={`/rapor?student=${selectedStudentId}`}
             className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/80 dark:bg-slate-900/70 px-3.5 py-2.5 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-50 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <FileText className="h-4 w-4" />
-            <span>Pratinjau Rapor</span>
+            <span>Lihat Rapor</span>
           </Link>
           <button
             type="button"
@@ -285,51 +321,72 @@ export const GradingPage: React.FC = () => {
             className="prism-cta inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             <Save className="h-4 w-4" />
-            <span>Simpan Penilaian</span>
+            <span>Simpan Nilai</span>
           </button>
         </div>
       </div>
 
-      {/* Striped Progress Bar + % while saving */}
       {saveProgress !== null && (
         <div className="prism-glass rounded-2xl p-4">
           <StripedProgressBar
             progress={saveProgress}
-            label="Menyimpan nilai BTHQ ke database…"
+            label="Menyimpan nilai siswa…"
             sublabel="Menghitung rata-rata Tilawah, Tahfidz, dan Aspek Pembelajaran Al-Qur'an"
           />
         </div>
       )}
 
-      {/* Student Selector Strip */}
+      {/* Hierarchy Selector: Kelas/Kelompok -> Siswa -> Jenjang Tilawah */}
       <section className="prism-glass rounded-2xl p-4 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-        <div className="md:col-span-6 space-y-1.5">
+        <div className="md:col-span-3 space-y-1.5">
           <label
-            htmlFor="grading-student-select"
+            htmlFor="grading-group-select"
             className="text-xs font-semibold text-slate-700 dark:text-sky-100"
           >
-            Pilih Siswa
+            1. Kelas / Kelompok
           </label>
           <select
-            id="grading-student-select"
-            value={selectedStudentId}
-            onChange={(e) => handleSelectStudent(e.target.value)}
-            className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
+            id="grading-group-select"
+            value={selectedGroupId}
+            onChange={(e) => setSelectedGroupId(e.target.value)}
+            className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
           >
-            {activeStudents.map((st) => (
-              <option key={st.id} value={st.id}>
-                {st.name} — Kelas {st.className} ({st.nis})
+            <option value="all">Semua Kelompok</option>
+            {scopedGroups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name} ({g.gradeLevel})
               </option>
             ))}
           </select>
         </div>
 
-        <div className="md:col-span-3 space-y-1.5">
+        <div className="md:col-span-4 space-y-1.5">
+          <label
+            htmlFor="grading-student-select"
+            className="text-xs font-semibold text-slate-700 dark:text-sky-100"
+          >
+            2. Pilih Siswa
+          </label>
+          <select
+            id="grading-student-select"
+            value={selectedStudentId}
+            onChange={(e) => handleSelectStudent(e.target.value)}
+            className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
+          >
+            {activeStudents.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.name} — {st.halaqah} ({st.nis})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="md:col-span-2 space-y-1.5">
           <label
             htmlFor="grading-tilawah-level"
             className="text-xs font-semibold text-slate-700 dark:text-sky-100"
           >
-            Jenjang / Level Tilawah
+            3. Jenjang Bacaan
           </label>
           <input
             id="grading-tilawah-level"
@@ -337,7 +394,7 @@ export const GradingPage: React.FC = () => {
             value={draft.tilawahLevel}
             onChange={(e) => setDraft({ ...draft, tilawahLevel: e.target.value.toUpperCase() })}
             placeholder="WAFA 4"
-            className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
+            className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
           />
           <datalist id="tilawah-level-list">
             {TILAWAH_LEVEL_PRESETS.map((lvl) => (
@@ -370,7 +427,7 @@ export const GradingPage: React.FC = () => {
               01. Tilawah / Mengaji ({draft.tilawahLevel || 'WAFA'})
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Penilaian kualitas bacaan berdasarkan bobot rubrik Superadmin.
+              Isi nilai bacaan siswa pada rentang 0 sampai 100.
             </p>
           </div>
           <span className="font-score text-sm font-bold text-sky-700 dark:text-cyan-300">
@@ -463,7 +520,7 @@ export const GradingPage: React.FC = () => {
               02. Tahfidz / Hafalan Surah
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Masukkan daftar surah setoran lengkap dengan nilai Fashohah, Tajwid, dan Kelancaran/Itqan.
+              Tambahkan surah setoran beserta nilai Fashohah, Tajwid, dan Kelancaran.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -492,7 +549,7 @@ export const GradingPage: React.FC = () => {
                 <th className="py-2.5 pr-3">Nama Surah</th>
                 <th className="py-2.5 px-2 w-24 text-right">Fashohah</th>
                 <th className="py-2.5 px-2 w-24 text-right">Tajwid</th>
-                <th className="py-2.5 px-2 w-28 text-right">Itqan/Lancar</th>
+                <th className="py-2.5 px-2 w-28 text-right">Kelancaran</th>
                 <th className="py-2.5 px-3 text-right">Rata Surah</th>
                 <th className="py-2.5 px-2 text-center">Huruf</th>
                 <th className="py-2.5 px-3">Tuntas</th>
@@ -605,7 +662,7 @@ export const GradingPage: React.FC = () => {
               03. Aspek Pembelajaran Al-Qur&apos;an
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Daftar item mengikuti konfigurasi Rubrik Superadmin secara otomatis.
+              Nilai keseluruhan aspek pembelajaran BTHQ siswa.
             </p>
           </div>
           <span className="font-score text-xs sm:text-sm font-bold text-sky-700 dark:text-cyan-300">
@@ -696,7 +753,7 @@ export const GradingPage: React.FC = () => {
             04. Catatan Pembelajaran Al-Qur&apos;an
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Rekap target dan capaian Bacaan Wafa, Hafalan, serta catatan penutup untuk orang tua.
+            Target dan capaian Bacaan Wafa, Hafalan, serta catatan penutup untuk orang tua.
           </p>
         </div>
 
@@ -775,7 +832,7 @@ export const GradingPage: React.FC = () => {
             onChange={(e) =>
               setDraft({ ...draft, notes: { ...draft.notes, closingNote: e.target.value } })
             }
-            placeholder="Tuliskan apresiasi, perkembangan adab tilawah, dan saran pendampingan murojaah di rumah…"
+            placeholder="Tuliskan apresiasi, perkembangan adab tilawah, dan saran murojaah di rumah…"
             className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
           />
         </div>
@@ -788,7 +845,7 @@ export const GradingPage: React.FC = () => {
             className="prism-cta inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold text-white cursor-pointer"
           >
             <Save className="h-4 w-4" />
-            <span>Simpan Nilai &amp; Sinkronkan</span>
+            <span>Simpan Nilai Siswa</span>
           </button>
         </div>
       </section>

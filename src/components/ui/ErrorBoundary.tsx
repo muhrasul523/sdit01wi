@@ -3,24 +3,20 @@ import { AlertTriangle, RotateCcw } from 'lucide-react';
 
 interface State {
   hasError: boolean;
-  message: string;
 }
 
 export class ErrorBoundary extends React.Component<React.PropsWithChildren, State> {
   constructor(props: React.PropsWithChildren) {
     super(props);
-    this.state = { hasError: false, message: '' };
+    this.state = { hasError: false };
   }
 
-  static getDerivedStateFromError(error: Error): State {
-    return {
-      hasError: true,
-      message: error?.message || 'Terjadi kesalahan saat merender tampilan aplikasi.',
-    };
+  static getDerivedStateFromError(): State {
+    return { hasError: true };
   }
 
   componentDidCatch(error: Error) {
-    console.error('BTHQ Smart Grade ErrorBoundary:', error);
+    console.error('Gangguan tampilan:', error);
   }
 
   handleReload = () => {
@@ -38,10 +34,10 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Stat
             </div>
             <div className="space-y-1.5">
               <h1 className="text-lg font-bold text-slate-900 dark:text-sky-50">
-                Terjadi Gangguan Tampilan
+                Halaman Perlu Dimuat Ulang
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-300">
-                {this.state.message}
+                Terjadi kendala ringan pada tampilan. Tekan tombol di bawah untuk melanjutkan.
               </p>
             </div>
             <button
@@ -50,7 +46,7 @@ export class ErrorBoundary extends React.Component<React.PropsWithChildren, Stat
               className="prism-cta inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white cursor-pointer"
             >
               <RotateCcw className="h-4 w-4" />
-              Muat Ulang Aplikasi
+              Muat Ulang Halaman
             </button>
           </div>
         </div>

@@ -1,10 +1,9 @@
 import React from 'react';
-import { Check, Moon, Sun, X, Layers, LayoutGrid } from 'lucide-react';
+import { Check, Moon, Sun, X } from 'lucide-react';
 
 interface LiquidMorphToggleProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
-  variant?: 'theme' | 'sidebar';
   ariaLabel: string;
 }
 
@@ -12,7 +11,6 @@ interface LiquidMorphToggleProps {
 export const LiquidMorphToggle: React.FC<LiquidMorphToggleProps> = ({
   checked,
   onChange,
-  variant = 'theme',
   ariaLabel,
 }) => {
   return (
@@ -35,16 +33,10 @@ export const LiquidMorphToggle: React.FC<LiquidMorphToggleProps> = ({
             : 'translate-x-0 bg-white text-sky-600'
         }`}
       >
-        {variant === 'theme' ? (
-          checked ? (
-            <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-          )
-        ) : checked ? (
-          <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+        {checked ? (
+          <Moon className="h-3.5 w-3.5" aria-hidden="true" />
         ) : (
-          <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+          <Sun className="h-3.5 w-3.5" aria-hidden="true" />
         )}
       </span>
     </button>
@@ -108,7 +100,7 @@ interface NeonToggleProps {
   ariaLabel: string;
 }
 
-/** 3. Neon Toggle (for Quick Mode / Highlights) */
+/** 3. Neon Toggle */
 export const NeonToggle: React.FC<NeonToggleProps> = ({
   checked,
   onChange,
@@ -153,7 +145,7 @@ interface CheckCrossToggleProps {
   size?: 'sm' | 'md';
 }
 
-/** 4. Check & Cross Toggle (for Tuntas / Belum Checklist) */
+/** 4. Check & Cross Toggle */
 export const CheckCrossToggle: React.FC<CheckCrossToggleProps> = ({
   checked,
   onChange,

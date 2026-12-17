@@ -1,45 +1,26 @@
-# BTHQ Smart Grade — Sistem Penilaian & Rapor BTHQ (PWA)
+# BTHQ Smart Grade — Sistem Penilaian & Rapor BTHQ
 
-Aplikasi web progresif (PWA) modern berbasis **React + TypeScript + Vite + Tailwind CSS** bertema **Glassmorphism Prism** (Light & Dark Mode) untuk pengelolaan nilai dan cetak rapor Mata Pelajaran BTHQ (*Baca, Tulis, dan Hafal Al-Qur'an*), dengan backend terpisah berbasis **Google Apps Script + Google Sheets + Google Drive**.
+Aplikasi web progresif (PWA) modern bertema **Glassmorphism Prism** (Mode Terang & Gelap) untuk penilaian dan cetak rapor Mata Pelajaran **BTHQ** (*Baca, Tulis, dan Hafal Al-Qur'an*), terhubung ke **Google Sheets (hanya 3 sheet ringkas)** dan **Google Drive**.
 
-## Fitur Utama
-- **PWA & Siap GitHub Pages**: Menggunakan `HashRouter`, `base: './'`, `vite-plugin-pwa`, `public/404.html`, ikon PWA (`192x192`, `512x512`, maskable, iOS `apple-touch-icon`), dan workflow `.github/workflows/deploy.yml`.
-- **Login Nomor WhatsApp**: Input khusus angka (`0-9`), verifikasi akun `superadmin` dan `guru`, lengkap dengan Mode Demo Lokal otomatis bila URL Apps Script belum diisi.
-- **Aturan Input Nama Dinamis**: Default **Auto CAPS LOCK**, dapat dialihkan ke **Proper Case Khusus** (karakter setelah tanda petik `'` atau `"` tetap huruf kecil, misal `Muhammad Syafi'i Ma'ruf`).
-- **Penilaian BTHQ Skala 0–100 & Rapor A4**:
-  1. Tilawah / Mengaji (Jenjang Wafa, Fashohah, Tajwid, Kelancaran)
-  2. Tahfidz / Hafalan (Daftar surah dinamis + Fashohah, Tajwid, Kelancaran/Itqan)
-  3. Aspek Pembelajaran Al-Qur'an (item & bobot dinamis oleh Superadmin)
-  4. Catatan Pembelajaran Al-Qur'an (Bacaan Wafa Target/Capaian, Hafalan Target/Capaian, Catatan Penutup)
-- **Pengaturan Superadmin**: Nama & logo sekolah, favicon runtime, simulasi & meta tag Preview Link WhatsApp, serta sinkronisasi folder & arsip PDF Google Drive.
+## Arsitektur Data Ringkas (Hanya 3 Sheet)
+1. **`PENGATURAN`** — Identitas sekolah, logo, favicon, preview WhatsApp, daftar folder Google Drive, rubrik penilaian, dan skala predikat 0–100.
+2. **`DATA_SEKOLAH`** — Menggabungkan data **Guru**, **Kelas / Kelompok**, dan **Siswa** secara terstruktur dengan pemetaan kolom dinamis.
+3. **`NILAI_BTHQ`** — Rekap nilai Tilawah, Tahfidz, Aspek Pembelajaran Al-Qur'an, Nilai Akhir, Predikat, Catatan, dan tautan arsip PDF Rapor per siswa.
 
----
+## Alur Akses & Hierarki Data
+- **Admin Sekolah (Superadmin)**: Masuk cepat dengan mengetik titik (`.`) di kolom login tanpa nomor WA. Dapat menyalin dan mengunduh file `Code.gs` langsung dari menu **Pengaturan Sekolah**.
+- **Guru BTHQ**: Masuk menggunakan nomor WhatsApp terdaftar (hanya angka 0–9).
+- **Hierarki Penilaian**: Guru → **Tambah Kelas / Kelompok terlebih dahulu** → Tambah Siswa di dalam Kelas / Kelompok → Mapel BTHQ → Penilaian & Cetak Rapor A4.
 
-## Panduan Setup Database Google Sheets & Google Drive (`apps_script/Code.gs`)
+## Setup Google Sheets & Apps Script (`Code.gs`)
+1. Buat Google Spreadsheet baru, buka **Ekstensi → Apps Script**.
+2. Salin kode dari file `apps_script/Code.gs` (atau langsung salin/unduh dari menu **Pengaturan Sekolah → Kode Code.gs** di dalam aplikasi).
+3. Jalankan fungsi **`setupDatabaseManual`** 1 kali dan setujui izin akses agar 3 sheet (`PENGATURAN`, `DATA_SEKOLAH`, `NILAI_BTHQ`) otomatis dibuat.
+4. Klik **Terapkan (Deploy) → Deployment baru → Aplikasi Web** (*Jalankan sebagai: Saya*, *Akses: Siapa saja*), lalu salin URL `/exec`.
 
-1. Buat **Google Spreadsheet** baru di Google Drive Anda (misal: `Database BTHQ Smart Grade`).
-2. Buat 1 folder induk di Google Drive (opsional, misal: `BTHQ Smart Grade`), lalu salin **ID Folder** dari URL Drive.
-3. Di Google Spreadsheet, klik menu **Ekstensi → Apps Script**.
-4. Hapus kode bawaan di `Code.gs`, lalu salin seluruh isi file `apps_script/Code.gs` dari repositori ini ke editor Apps Script.
-5. Sesuaikan nilai awal pada objek `CONFIG` di bagian atas `Code.gs`:
-   - `DEFAULT_SUPERADMIN_WA`: nomor WhatsApp Superadmin (hanya angka, misal `'081234567890'`).
-   - `DEFAULT_ROOT_DRIVE_FOLDER_ID`: ID folder Google Drive (atau kosongkan agar otomatis dibuat).
-6. Simpan (`Ctrl+S`), pilih fungsi **`setupDatabaseManual`** pada bilah atas editor Apps Script, lalu klik **Jalankan (Run)** dan berikan izin akses Sheets & Drive. Semua tab (`USERS`, `STUDENTS`, `RUBRIC_ITEMS`, `PREDICATE_RULES`, `ASSESSMENTS`, `SETTINGS`, `DRIVE_FOLDERS`, `ARCHIVE_LOGS`) otomatis terbentuk.
-7. Klik **Terapkan (Deploy) → Deployment baru**:
-   - Jenis: **Aplikasi Web (Web App)**
-   - Jalankan sebagai: **Saya (Me)**
-   - Yang memiliki akses: **Siapa saja (Anyone)**
-8. Salin **URL Aplikasi Web** (akhiran `/exec`).
-
----
-
-## Panduan Deploy ke GitHub Pages
-
-1. Push seluruh kode ke branch `main` di repositori GitHub Anda.
-2. Buka **Settings → Secrets and variables → Actions → Variables**, lalu tambahkan variabel repositori:
-   - Name: `VITE_GAS_WEB_APP_URL`
-   - Value: URL Web App Google Apps Script (`/exec`) Anda.
-3. Buka **Settings → Pages**, pada **Build and deployment → Source** pilih **GitHub Actions**.
-4. (Opsional Domain Kustom) Tambahkan file `public/CNAME` berisi domain Anda (contoh: `bthq.sekolahanda.sch.id`).
-5. Untuk **Preview Link WhatsApp berukuran besar (1200×630)**, perbarui URL absolut pada tag `og:url`, `og:image`, dan `twitter:image` di `index.html` ke URL final GitHub Pages / domain kustom Anda (misal `https://username.github.io/bthq-smart-grade/og-preview.png`).
-6. Jalankan workflow **Deploy BTHQ Smart Grade to GitHub Pages** (otomatis jalan setiap push ke `main`).
+## Deploy Otomatis ke GitHub Pages (Cukup Push)
+Workflow `.github/workflows/deploy.yml` sudah otomatis menangani instalasi tanpa error lockfile, pembuatan `.nojekyll`, `CNAME` (bila variabel `CUSTOM_DOMAIN` diisi di GitHub Repository Variables), dan pembaruan URL absolut Preview Link WhatsApp (`og:url` & `og:image`).
+- Pastikan di GitHub **Settings → Pages → Source** terpilih **GitHub Actions**.
+- *(Opsional)* Tambahkan Repository Variable di **Settings → Secrets and variables → Actions → Variables**:
+  - `VITE_GAS_WEB_APP_URL`: URL Web App Apps Script (`/exec`) Anda.
+  - `CUSTOM_DOMAIN`: domain kustom Anda (misal `rapor.sdit01wi.sch.id`) jika memakai domain sendiri — file `CNAME` akan dibuat otomatis saat deploy.

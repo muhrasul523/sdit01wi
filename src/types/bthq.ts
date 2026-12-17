@@ -2,16 +2,24 @@ export type UserRole = 'superadmin' | 'guru';
 
 export type NameCaseMode = 'CAPS' | 'PROPER';
 
-export type SidebarStyle = 'workspaces' | 'stack3d';
-
 export type AssessmentCategory = 'tilawah' | 'tahfidz' | 'aspek';
 
 export interface TeacherUser {
   id: string;
   name: string;
-  waNumber: string; // Digits only (0-9)
+  waNumber: string; // Digits only (0-9) for guru
   role: UserRole;
   halaqah: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface ClassGroup {
+  id: string;
+  name: string; // e.g., "Halaqah Wafa 4A"
+  gradeLevel: string; // e.g., "4A"
+  teacherId: string; // 1 guru menangani beberapa kelas/kelompok
+  subject: string; // Fokus saat ini: "BTHQ"
   active: boolean;
   createdAt: string;
 }
@@ -20,6 +28,7 @@ export interface StudentRecord {
   id: string;
   nis: string;
   name: string;
+  groupId: string; // Wajib terhubung ke ClassGroup
   className: string;
   halaqah: string;
   teacherId: string;
@@ -34,7 +43,7 @@ export interface PredicateRule {
   letter: string; // A, B, C, D
   minScore: number;
   maxScore: number;
-  label: string; // e.g., Mumtaz / Sangat Baik
+  label: string;
   description: string;
 }
 
@@ -76,6 +85,8 @@ export interface AspekScoreEntry {
 export interface StudentAssessment {
   id: string;
   studentId: string;
+  groupId: string;
+  subject: string;
   semester: string;
   academicYear: string;
   tilawahLevel: string; // e.g., WAFA 4
@@ -130,6 +141,7 @@ export interface SchoolSettings {
 
 export interface AppDatabase {
   teachers: TeacherUser[];
+  groups: ClassGroup[];
   students: StudentRecord[];
   rubricItems: RubricItem[];
   predicateRules: PredicateRule[];
@@ -139,7 +151,7 @@ export interface AppDatabase {
 
 export interface ApiResponse<T = unknown> {
   ok: boolean;
-  mode: 'gas' | 'demo';
+  connected: boolean;
   message: string;
   data?: T;
 }

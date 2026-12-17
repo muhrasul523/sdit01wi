@@ -24,19 +24,55 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: '22'
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
 
       - name: Build production bundle
         run: npm run build
         env:
           VITE_GAS_WEB_APP_URL: ${{ vars.VITE_GAS_WEB_APP_URL }}
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+      - name: Auto-configure CNAME, .nojekyll, and WhatsApp OG URLs
+        env:
+          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          touch dist/.nojekyll
+
+          if [ -n "$CUSTOM_DOMAIN" ]; then
+            CLEAN_DOMAIN=$(echo "$CUSTOM_DOMAIN" | sed -E 's#^https?://##; s#/.*$##')
+            echo "$CLEAN_DOMAIN" > dist/CNAME
+            SITE_URL="https://${CLEAN_DOMAIN}"
+          elif [ -f public/CNAME ]; then
+            CLEAN_DOMAIN=$(tr -d '[:space:]' < public/CNAME)
+            SITE_URL="https://${CLEAN_DOMAIN}"
+          else
+            SITE_URL="${PAGES_BASE_URL%/}"
+          fi
+
+          if [ -n "$SITE_URL" ] && [ -f dist/index.html ]; then
+            node -e '
+              const fs = require("fs");
+              const siteUrl = process.env.SITE_URL.replace(/\/+$/, "");
+              let html = fs.readFileSync("dist/index.html", "utf8");
+              html = html.replace(/property="og:url"\s+content="[^"]*"/g, `property="og:url" content="${siteUrl}/"`);
+              html = html.replace(/property="og:image"\s+content="[^"]*"/g, `property="og:image" content="${siteUrl}/og-preview.png"`);
+              html = html.replace(/name="twitter:image"\s+content="[^"]*"/g, `name="twitter:image" content="${siteUrl}/og-preview.png"`);
+              fs.writeFileSync("dist/index.html", html, "utf8");
+              console.log("Updated OG URLs to:", siteUrl);
+            ' SITE_URL="$SITE_URL"
+          fi
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

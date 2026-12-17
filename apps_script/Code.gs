@@ -1,90 +1,91 @@
 /**
  * ============================================================================
- * BTHQ SMART GRADE — GOOGLE APPS SCRIPT BACKEND (Code.gs)
+ * BTHQ SMART GRADE — GOOGLE APPS SCRIPT (Code.gs)
  * ============================================================================
- * Arsitektur:
- * - Database terikat pada Google Sheets aktif (SpreadsheetApp.getActiveSpreadsheet())
- *   atau masukkan SPREADSHEET_ID jika menggunakan standalone script.
- * - Arsip file & folder terkelola otomatis di Google Drive.
- * - Pemetaan kolom DINAMIS berdasarkan nama header (bukan indeks statis).
- * - Operasi tulis dilindungi LockService.getScriptLock().
- * - Nomor WA & ID unik disimpan sebagai teks murni agar angka 0 di depan tidak hilang.
- * - Menerima POST dengan Content-Type: text/plain;charset=utf-8 (anti CORS preflight).
+ * Struktur Minimalis Hanya 3 Sheet:
+ *   1. PENGATURAN   -> Identitas sekolah, folder Drive, rubrik nilai, predikat, log arsip
+ *   2. DATA_SEKOLAH -> Guru, Kelas/Kelompok, dan Siswa (digabung rapi dalam 1 sheet)
+ *   3. NILAI_BTHQ   -> Rekap & detail nilai BTHQ per siswa (siap baca & olah)
+ *
+ * Fitur Keamanan & Integritas:
+ * - Pemetaan kolom DINAMIS berdasarkan nama header (bukan nomor kolom statis).
+ * - Seluruh operasi tulis dilindungi LockService.getScriptLock().
+ * - Nomor WA, NIS, dan ID disimpan sebagai teks agar angka 0 di depan tidak hilang.
+ * - Mendukung POST text/plain;charset=utf-8 (bebas kendala CORS).
  * ============================================================================
  */
 
 var CONFIG = {
-  // Kosongkan jika script dibuat lewat Ekstensi > Apps Script dari dalam Google Sheet.
-  // Isi dengan ID Spreadsheet jika dibuat sebagai Standalone Apps Script.
+  // Kosongkan jika script dibuat dari Ekstensi > Apps Script di dalam Google Sheet.
+  // Isi dengan ID Spreadsheet jika dibuat sebagai Standalone Script.
   SPREADSHEET_ID: '',
-  // ID atau URL folder induk default Google Drive (dapat diubah lewat menu Pengaturan Superadmin).
-  DEFAULT_ROOT_DRIVE_FOLDER_ID: '',
-  // Nomor WA Superadmin awal (otomatis dibuat saat initDatabase jika sheet USERS masih kosong).
-  DEFAULT_SUPERADMIN_WA: '081234567890',
-  DEFAULT_SUPERADMIN_NAME: 'USTADZ AHMAD FAUZI'
+  // Opsional: ID atau URL Folder induk Google Drive untuk arsip rapor.
+  DEFAULT_ROOT_DRIVE_FOLDER_ID: ''
 };
 
 var SHEETS = {
-  USERS: {
-    name: 'USERS',
-    headers: ['id', 'name', 'waNumber', 'role', 'halaqah', 'active', 'createdAt', 'updatedAt']
+  PENGATURAN: {
+    name: 'PENGATURAN',
+    headers: ['kunci', 'nilaiJson', 'diperbarui']
   },
-  STUDENTS: {
-    name: 'STUDENTS',
-    headers: ['id', 'nis', 'name', 'className', 'halaqah', 'teacherId', 'gender', 'parentWa', 'active', 'createdAt', 'updatedAt']
+  DATA_SEKOLAH: {
+    name: 'DATA_SEKOLAH',
+    headers: [
+      'jenis',
+      'id',
+      'indukId',
+      'kode',
+      'nama',
+      'wa',
+      'peran',
+      'kelas',
+      'mapel',
+      'gender',
+      'aktif',
+      'extraJson',
+      'diperbarui'
+    ]
   },
-  RUBRIC_ITEMS: {
-    name: 'RUBRIC_ITEMS',
-    headers: ['id', 'category', 'code', 'name', 'weight', 'order', 'active', 'defaultNote']
-  },
-  PREDICATE_RULES: {
-    name: 'PREDICATE_RULES',
-    headers: ['id', 'letter', 'minScore', 'maxScore', 'label', 'description']
-  },
-  ASSESSMENTS: {
-    name: 'ASSESSMENTS',
+  NILAI_BTHQ: {
+    name: 'NILAI_BTHQ',
     headers: [
       'id',
       'studentId',
+      'nis',
+      'namaSiswa',
+      'groupId',
+      'namaKelompok',
+      'teacherId',
+      'mapel',
       'semester',
-      'academicYear',
-      'tilawahLevel',
-      'tilawahScoresJson',
-      'tahfidzSurahsJson',
-      'aspekScoresJson',
-      'notesJson',
-      'updatedBy',
-      'updatedAt',
-      'driveArchiveUrl'
+      'tahunAjaran',
+      'jenjangTilawah',
+      'rataTilawah',
+      'rataTahfidz',
+      'rataAspek',
+      'nilaiAkhir',
+      'predikat',
+      'detailJson',
+      'diperbaruiOleh',
+      'diperbarui',
+      'linkArsipPdf'
     ]
-  },
-  SETTINGS: {
-    name: 'SETTINGS',
-    headers: ['key', 'value', 'updatedAt']
-  },
-  DRIVE_FOLDERS: {
-    name: 'DRIVE_FOLDERS',
-    headers: ['id', 'key', 'label', 'folderName', 'namingPattern', 'folderId', 'folderUrl', 'active', 'updatedAt']
-  },
-  ARCHIVE_LOGS: {
-    name: 'ARCHIVE_LOGS',
-    headers: ['id', 'studentId', 'studentName', 'className', 'semester', 'academicYear', 'fileName', 'fileId', 'fileUrl', 'createdAt']
   }
 };
 
 /**
- * Health check endpoint (GET)
+ * Cek status layanan (GET)
  */
 function doGet() {
   return jsonResponse_({
     ok: true,
-    service: 'BTHQ Smart Grade Apps Script Backend',
+    service: 'BTHQ Smart Grade (3-Sheet Compact Edition)',
     timestamp: new Date().toISOString()
   });
 }
 
 /**
- * Main API router (POST text/plain;charset=utf-8)
+ * Router utama (POST text/plain;charset=utf-8)
  */
 function doPost(e) {
   try {
@@ -103,11 +104,15 @@ function doPost(e) {
       case 'saveTeacher':
         return jsonResponse_(handleSaveTeacher_(payload));
       case 'deleteTeacher':
-        return jsonResponse_(handleDeleteRow_(SHEETS.USERS, String(payload.teacherId || ''), 'Guru'));
+        return jsonResponse_(handleDeleteEntity_('GURU', String(payload.teacherId || ''), 'Guru'));
+      case 'saveGroup':
+        return jsonResponse_(handleSaveGroup_(payload));
+      case 'deleteGroup':
+        return jsonResponse_(handleDeleteEntity_('KELOMPOK', String(payload.groupId || ''), 'Kelas/Kelompok'));
       case 'saveStudent':
         return jsonResponse_(handleSaveStudent_(payload));
       case 'deleteStudent':
-        return jsonResponse_(handleDeleteRow_(SHEETS.STUDENTS, String(payload.studentId || ''), 'Siswa'));
+        return jsonResponse_(handleDeleteEntity_('SISWA', String(payload.studentId || ''), 'Siswa'));
       case 'saveAssessment':
         return jsonResponse_(handleSaveAssessment_(payload));
       case 'saveRubric':
@@ -119,18 +124,18 @@ function doPost(e) {
       case 'archiveReportPdf':
         return jsonResponse_(handleArchiveReportPdf_(payload));
       default:
-        return jsonResponse_({ ok: false, message: 'Aksi tidak dikenal: ' + action });
+        return jsonResponse_({ ok: false, message: 'Perintah tidak dikenali.' });
     }
   } catch (err) {
     return jsonResponse_({
       ok: false,
-      message: 'Kesalahan server Apps Script: ' + (err && err.message ? err.message : String(err))
+      message: 'Terjadi kendala saat memproses data: ' + (err && err.message ? err.message : String(err))
     });
   }
 }
 
 /**
- * Helper: Jalankan fungsi ini sekali dari editor Apps Script untuk inisialisasi awal.
+ * Jalankan fungsi ini 1 kali dari editor Apps Script untuk membuat 3 sheet awal.
  */
 function setupDatabaseManual() {
   var result = handleInitDatabase_();
@@ -145,29 +150,13 @@ function setupDatabaseManual() {
 function handleInitDatabase_() {
   return withLock_(function () {
     var ss = getSpreadsheet_();
-    var keys = Object.keys(SHEETS);
-    for (var i = 0; i < keys.length; i++) {
-      ensureSheet_(ss, SHEETS[keys[i]]);
-    }
-
-    // Seed initial Superadmin if USERS sheet has no data rows
-    var userSheet = ss.getSheetByName(SHEETS.USERS.name);
-    if (userSheet.getLastRow() < 2) {
-      upsertRowByHeader_(userSheet, SHEETS.USERS.headers, 'id', {
-        id: 'usr-super-1',
-        name: CONFIG.DEFAULT_SUPERADMIN_NAME,
-        waNumber: sanitizeDigits_(CONFIG.DEFAULT_SUPERADMIN_WA),
-        role: 'superadmin',
-        halaqah: 'Koordinator BTHQ',
-        active: true,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
-    }
+    ensureSheet_(ss, SHEETS.PENGATURAN);
+    ensureSheet_(ss, SHEETS.DATA_SEKOLAH);
+    ensureSheet_(ss, SHEETS.NILAI_BTHQ);
 
     return {
       ok: true,
-      message: 'Struktur Google Sheets BTHQ Smart Grade berhasil diinisialisasi.',
+      message: '3 sheet utama (PENGATURAN, DATA_SEKOLAH, NILAI_BTHQ) berhasil disiapkan.',
       data: readFullDatabase_(ss)
     };
   });
@@ -175,13 +164,13 @@ function handleInitDatabase_() {
 
 function handleGetBootstrapData_() {
   var ss = getSpreadsheet_();
-  var keys = Object.keys(SHEETS);
-  for (var i = 0; i < keys.length; i++) {
-    ensureSheet_(ss, SHEETS[keys[i]]);
-  }
+  ensureSheet_(ss, SHEETS.PENGATURAN);
+  ensureSheet_(ss, SHEETS.DATA_SEKOLAH);
+  ensureSheet_(ss, SHEETS.NILAI_BTHQ);
+
   return {
     ok: true,
-    message: 'Data BTHQ berhasil dimuat dari Google Sheets.',
+    message: 'Data berhasil dimuat.',
     data: readFullDatabase_(ss)
   };
 }
@@ -193,20 +182,20 @@ function handleLoginByWa_(payload) {
   }
 
   var ss = getSpreadsheet_();
-  var sheet = ensureSheet_(ss, SHEETS.USERS);
+  var sheet = ensureSheet_(ss, SHEETS.DATA_SEKOLAH);
   var rows = readRowsAsObjects_(sheet);
 
   for (var i = 0; i < rows.length; i++) {
-    if (sanitizeDigits_(rows[i].waNumber) === waDigits) {
-      var user = normalizeTeacher_(rows[i]);
+    if (String(rows[i].jenis) === 'GURU' && sanitizeDigits_(rows[i].wa) === waDigits) {
+      var user = rowToTeacher_(rows[i]);
       if (!user.active) {
-        return { ok: false, message: 'Akun Anda sedang dinonaktifkan oleh Superadmin.' };
+        return { ok: false, message: 'Akun Anda sedang nonaktif. Silakan hubungi admin sekolah.' };
       }
-      return { ok: true, message: 'Login berhasil.', data: user };
+      return { ok: true, message: 'Berhasil masuk.', data: user };
     }
   }
 
-  return { ok: false, message: 'Nomor WhatsApp tidak terdaftar di sheet USERS.' };
+  return { ok: false, message: 'Nomor WhatsApp belum terdaftar. Silakan hubungi admin sekolah.' };
 }
 
 function handleSaveTeacher_(payload) {
@@ -217,187 +206,224 @@ function handleSaveTeacher_(payload) {
     }
 
     var ss = getSpreadsheet_();
-    var sheet = ensureSheet_(ss, SHEETS.USERS);
+    var sheet = ensureSheet_(ss, SHEETS.DATA_SEKOLAH);
     var cleanWa = sanitizeDigits_(teacher.waNumber);
-    if (cleanWa.length < 9) {
-      return { ok: false, message: 'Nomor WA guru minimal 9 digit angka.' };
+    if (teacher.role !== 'superadmin' && cleanWa.length < 9) {
+      return { ok: false, message: 'Nomor WhatsApp guru minimal 9 digit angka.' };
     }
 
-    // Prevent duplicate WA across different teacher IDs
-    var existing = readRowsAsObjects_(sheet);
-    for (var i = 0; i < existing.length; i++) {
-      if (
-        String(existing[i].id) !== String(teacher.id) &&
-        sanitizeDigits_(existing[i].waNumber) === cleanWa
-      ) {
-        return { ok: false, message: 'Nomor WA ' + cleanWa + ' sudah digunakan akun lain.' };
+    // Cegah duplikasi nomor WA guru lain
+    if (cleanWa) {
+      var existing = readRowsAsObjects_(sheet);
+      for (var i = 0; i < existing.length; i++) {
+        if (
+          String(existing[i].jenis) === 'GURU' &&
+          String(existing[i].id) !== String(teacher.id) &&
+          sanitizeDigits_(existing[i].wa) === cleanWa
+        ) {
+          return { ok: false, message: 'Nomor WA ' + cleanWa + ' sudah dipakai guru lain.' };
+        }
       }
     }
 
-    var record = {
+    var rowObj = {
+      jenis: 'GURU',
       id: String(teacher.id),
-      name: String(teacher.name || '').trim(),
-      waNumber: cleanWa,
-      role: teacher.role === 'superadmin' ? 'superadmin' : 'guru',
-      halaqah: String(teacher.halaqah || ''),
-      active: Boolean(teacher.active),
-      createdAt: String(teacher.createdAt || new Date().toISOString()),
-      updatedAt: new Date().toISOString()
+      indukId: '',
+      kode: '',
+      nama: String(teacher.name || '').trim(),
+      wa: cleanWa,
+      peran: teacher.role === 'superadmin' ? 'superadmin' : 'guru',
+      kelas: String(teacher.halaqah || ''),
+      mapel: 'BTHQ',
+      gender: '',
+      aktif: Boolean(teacher.active),
+      extraJson: JSON.stringify({ createdAt: teacher.createdAt || new Date().toISOString() }),
+      diperbarui: new Date().toISOString()
     };
 
-    upsertRowByHeader_(sheet, SHEETS.USERS.headers, 'id', record);
-    return { ok: true, message: 'Data guru tersimpan ke Google Sheets.', data: record };
+    upsertRowByCompositeKey_(sheet, ['jenis', 'id'], rowObj);
+    return { ok: true, message: 'Data guru berhasil disimpan.', data: teacher };
+  });
+}
+
+function handleSaveGroup_(payload) {
+  return withLock_(function () {
+    var group = payload.group;
+    if (!group || !group.id) {
+      return { ok: false, message: 'Data kelas/kelompok tidak lengkap.' };
+    }
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheet_(ss, SHEETS.DATA_SEKOLAH);
+    var rowObj = {
+      jenis: 'KELOMPOK',
+      id: String(group.id),
+      indukId: String(group.teacherId || ''),
+      kode: String(group.gradeLevel || ''),
+      nama: String(group.name || '').trim(),
+      wa: '',
+      peran: '',
+      kelas: String(group.gradeLevel || ''),
+      mapel: String(group.subject || 'BTHQ'),
+      gender: '',
+      aktif: Boolean(group.active),
+      extraJson: JSON.stringify({ createdAt: group.createdAt || new Date().toISOString() }),
+      diperbarui: new Date().toISOString()
+    };
+
+    upsertRowByCompositeKey_(sheet, ['jenis', 'id'], rowObj);
+    return { ok: true, message: 'Data kelas/kelompok berhasil disimpan.', data: group };
   });
 }
 
 function handleSaveStudent_(payload) {
   return withLock_(function () {
     var student = payload.student;
-    if (!student || !student.id) {
-      return { ok: false, message: 'Data siswa tidak lengkap.' };
+    if (!student || !student.id || !student.groupId) {
+      return { ok: false, message: 'Data siswa wajib memilih kelas/kelompok terlebih dahulu.' };
     }
 
     var ss = getSpreadsheet_();
-    var sheet = ensureSheet_(ss, SHEETS.STUDENTS);
-
-    var record = {
+    var sheet = ensureSheet_(ss, SHEETS.DATA_SEKOLAH);
+    var rowObj = {
+      jenis: 'SISWA',
       id: String(student.id),
-      nis: String(student.nis || '').trim(),
-      name: String(student.name || '').trim(),
-      className: String(student.className || '').trim(),
-      halaqah: String(student.halaqah || '').trim(),
-      teacherId: String(student.teacherId || ''),
+      indukId: String(student.groupId),
+      kode: String(student.nis || '').trim(),
+      nama: String(student.name || '').trim(),
+      wa: sanitizeDigits_(student.parentWa),
+      peran: String(student.teacherId || ''),
+      kelas: String(student.className || ''),
+      mapel: 'BTHQ',
       gender: student.gender === 'P' ? 'P' : 'L',
-      parentWa: sanitizeDigits_(student.parentWa),
-      active: Boolean(student.active),
-      createdAt: String(student.createdAt || new Date().toISOString()),
-      updatedAt: new Date().toISOString()
+      aktif: Boolean(student.active),
+      extraJson: JSON.stringify({
+        halaqah: student.halaqah || '',
+        createdAt: student.createdAt || new Date().toISOString()
+      }),
+      diperbarui: new Date().toISOString()
     };
 
-    upsertRowByHeader_(sheet, SHEETS.STUDENTS.headers, 'id', record);
-    return { ok: true, message: 'Data siswa tersimpan ke Google Sheets.', data: record };
+    upsertRowByCompositeKey_(sheet, ['jenis', 'id'], rowObj);
+    return { ok: true, message: 'Data siswa berhasil disimpan.', data: student };
   });
 }
 
-function handleDeleteRow_(sheetDef, targetId, label) {
+function handleDeleteEntity_(jenis, targetId, label) {
   return withLock_(function () {
-    if (!targetId) {
-      return { ok: false, message: 'ID ' + label + ' kosong.' };
-    }
+    if (!targetId) return { ok: false, message: 'ID ' + label + ' tidak ditemukan.' };
     var ss = getSpreadsheet_();
-    var sheet = ensureSheet_(ss, sheetDef);
+    var sheet = ensureSheet_(ss, SHEETS.DATA_SEKOLAH);
     var headerMap = getHeaderMap_(sheet);
+    var jenisCol = headerMap['jenis'];
     var idCol = headerMap['id'];
-    if (!idCol) {
-      return { ok: false, message: 'Kolom header id tidak ditemukan.' };
-    }
-
     var lastRow = sheet.getLastRow();
-    if (lastRow < 2) {
-      return { ok: true, message: label + ' sudah tidak ada.' };
-    }
 
-    var values = sheet.getRange(2, idCol, lastRow - 1, 1).getValues();
-    for (var i = values.length - 1; i >= 0; i--) {
-      if (String(values[i][0]) === targetId) {
-        sheet.deleteRow(i + 2);
+    if (lastRow >= 2 && jenisCol && idCol) {
+      var data = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+      for (var i = data.length - 1; i >= 0; i--) {
+        if (String(data[i][jenisCol - 1]) === jenis && String(data[i][idCol - 1]) === targetId) {
+          sheet.deleteRow(i + 2);
+        }
       }
     }
 
-    return { ok: true, message: 'Data ' + label + ' dihapus dari Google Sheets.' };
+    return { ok: true, message: 'Data ' + label + ' berhasil dihapus.' };
   });
 }
 
 function handleSaveAssessment_(payload) {
   return withLock_(function () {
     var asm = payload.assessment;
+    var meta = payload.summaryMeta || {};
     if (!asm || !asm.studentId) {
-      return { ok: false, message: 'Data penilaian siswa tidak valid.' };
+      return { ok: false, message: 'Data nilai siswa tidak lengkap.' };
     }
 
     var ss = getSpreadsheet_();
-    var sheet = ensureSheet_(ss, SHEETS.ASSESSMENTS);
+    var sheet = ensureSheet_(ss, SHEETS.NILAI_BTHQ);
     var record = {
       id: String(asm.id || 'asm-' + asm.studentId),
       studentId: String(asm.studentId),
+      nis: String(meta.nis || ''),
+      namaSiswa: String(meta.studentName || ''),
+      groupId: String(asm.groupId || ''),
+      namaKelompok: String(meta.groupName || ''),
+      teacherId: String(meta.teacherId || ''),
+      mapel: String(asm.subject || 'BTHQ'),
       semester: String(asm.semester || ''),
-      academicYear: String(asm.academicYear || ''),
-      tilawahLevel: String(asm.tilawahLevel || ''),
-      tilawahScoresJson: JSON.stringify(asm.tilawahScores || []),
-      tahfidzSurahsJson: JSON.stringify(asm.tahfidzSurahs || []),
-      aspekScoresJson: JSON.stringify(asm.aspekScores || []),
-      notesJson: JSON.stringify(asm.notes || {}),
-      updatedBy: String(asm.updatedBy || ''),
-      updatedAt: new Date().toISOString(),
-      driveArchiveUrl: String(asm.driveArchiveUrl || '')
+      tahunAjaran: String(asm.academicYear || ''),
+      jenjangTilawah: String(asm.tilawahLevel || ''),
+      rataTilawah: Number(meta.tilawahAvg || 0),
+      rataTahfidz: Number(meta.tahfidzAvg || 0),
+      rataAspek: Number(meta.aspekAvg || 0),
+      nilaiAkhir: Number(meta.overallAvg || 0),
+      predikat: String(meta.predicateLetter || ''),
+      detailJson: JSON.stringify(asm),
+      diperbaruiOleh: String(asm.updatedBy || ''),
+      diperbarui: new Date().toISOString(),
+      linkArsipPdf: String(asm.driveArchiveUrl || '')
     };
 
-    upsertRowByHeader_(sheet, SHEETS.ASSESSMENTS.headers, 'studentId', record);
-    return { ok: true, message: 'Nilai BTHQ berhasil disimpan ke Google Sheets.', data: asm };
+    upsertRowByCompositeKey_(sheet, ['studentId'], record);
+    return { ok: true, message: 'Nilai BTHQ berhasil disimpan.', data: asm };
   });
 }
 
 function handleSaveRubric_(payload) {
   return withLock_(function () {
     var ss = getSpreadsheet_();
-    var rubricSheet = ensureSheet_(ss, SHEETS.RUBRIC_ITEMS);
-    var predSheet = ensureSheet_(ss, SHEETS.PREDICATE_RULES);
+    var sheet = ensureSheet_(ss, SHEETS.PENGATURAN);
+    var now = new Date().toISOString();
 
-    replaceAllRowsByHeader_(rubricSheet, SHEETS.RUBRIC_ITEMS.headers, payload.rubricItems || []);
-    replaceAllRowsByHeader_(predSheet, SHEETS.PREDICATE_RULES.headers, payload.predicateRules || []);
+    upsertRowByCompositeKey_(sheet, ['kunci'], {
+      kunci: 'RUBRIC_ITEMS',
+      nilaiJson: JSON.stringify(payload.rubricItems || []),
+      diperbarui: now
+    });
+    upsertRowByCompositeKey_(sheet, ['kunci'], {
+      kunci: 'PREDICATE_RULES',
+      nilaiJson: JSON.stringify(payload.predicateRules || []),
+      diperbarui: now
+    });
 
-    return { ok: true, message: 'Rubrik penilaian & skala predikat tersimpan ke Google Sheets.' };
+    return { ok: true, message: 'Aturan rubrik & predikat berhasil disimpan.' };
   });
 }
 
 function handleSaveSettings_(payload) {
   return withLock_(function () {
     var settings = payload.settings || {};
-    var ss = getSpreadsheet_();
-    var settingsSheet = ensureSheet_(ss, SHEETS.SETTINGS);
-    var foldersSheet = ensureSheet_(ss, SHEETS.DRIVE_FOLDERS);
-    var now = new Date().toISOString();
-
+    var cleanSettings = {};
     var keys = Object.keys(settings);
     for (var i = 0; i < keys.length; i++) {
-      var key = keys[i];
-      if (key === 'driveFolders' || key === 'gasWebAppUrlOverride') continue;
-      upsertRowByHeader_(settingsSheet, SHEETS.SETTINGS.headers, 'key', {
-        key: key,
-        value: typeof settings[key] === 'object' ? JSON.stringify(settings[key]) : String(settings[key] == null ? '' : settings[key]),
-        updatedAt: now
-      });
+      if (keys[i] !== 'gasWebAppUrlOverride') {
+        cleanSettings[keys[i]] = settings[keys[i]];
+      }
     }
 
-    if (Array.isArray(settings.driveFolders)) {
-      var normalizedFolders = settings.driveFolders.map(function (f) {
-        return {
-          id: String(f.id || ''),
-          key: String(f.key || ''),
-          label: String(f.label || ''),
-          folderName: String(f.folderName || ''),
-          namingPattern: String(f.namingPattern || ''),
-          folderId: String(f.folderId || ''),
-          folderUrl: String(f.folderUrl || ''),
-          active: Boolean(f.active),
-          updatedAt: now
-        };
-      });
-      replaceAllRowsByHeader_(foldersSheet, SHEETS.DRIVE_FOLDERS.headers, normalizedFolders);
-    }
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheet_(ss, SHEETS.PENGATURAN);
+    upsertRowByCompositeKey_(sheet, ['kunci'], {
+      kunci: 'SCHOOL_SETTINGS',
+      nilaiJson: JSON.stringify(cleanSettings),
+      diperbarui: new Date().toISOString()
+    });
 
-    return { ok: true, message: 'Pengaturan sekolah berhasil disimpan ke Google Sheets.', data: settings };
+    return { ok: true, message: 'Pengaturan sekolah berhasil disimpan.', data: settings };
   });
 }
 
 function handleSyncDriveFolders_(payload) {
   return withLock_(function () {
     var ss = getSpreadsheet_();
-    var foldersSheet = ensureSheet_(ss, SHEETS.DRIVE_FOLDERS);
+    var sheet = ensureSheet_(ss, SHEETS.PENGATURAN);
     var rootId = extractDriveFolderId_(payload.rootFolderId || CONFIG.DEFAULT_ROOT_DRIVE_FOLDER_ID);
-    var parentFolder = rootId ? DriveApp.getFolderById(rootId) : getOrCreateFolder_(DriveApp.getRootFolder(), 'BTHQ_Smart_Grade');
+    var parentFolder = rootId
+      ? DriveApp.getFolderById(rootId)
+      : getOrCreateFolder_(DriveApp.getRootFolder(), 'BTHQ_Smart_Grade');
     var list = Array.isArray(payload.folders) ? payload.folders : [];
-    var now = new Date().toISOString();
     var synced = [];
 
     for (var i = 0; i < list.length; i++) {
@@ -427,15 +453,25 @@ function handleSyncDriveFolders_(payload) {
         namingPattern: String(item.namingPattern || ''),
         folderId: targetFolder ? targetFolder.getId() : String(item.folderId || ''),
         folderUrl: targetFolder ? targetFolder.getUrl() : String(item.folderUrl || ''),
-        active: Boolean(item.active),
-        updatedAt: now
+        active: Boolean(item.active)
       });
     }
 
-    replaceAllRowsByHeader_(foldersSheet, SHEETS.DRIVE_FOLDERS.headers, synced);
+    // Simpan ke dalam SCHOOL_SETTINGS di sheet PENGATURAN
+    var existingMap = readConfigMap_(sheet);
+    var currentSettings = existingMap['SCHOOL_SETTINGS'] || {};
+    currentSettings.rootDriveFolderId = rootId || parentFolder.getId();
+    currentSettings.driveFolders = synced;
+
+    upsertRowByCompositeKey_(sheet, ['kunci'], {
+      kunci: 'SCHOOL_SETTINGS',
+      nilaiJson: JSON.stringify(currentSettings),
+      diperbarui: new Date().toISOString()
+    });
+
     return {
       ok: true,
-      message: 'Struktur folder Google Drive berhasil disinkronkan (' + synced.length + ' folder).',
+      message: 'Folder Google Drive berhasil dibuat & disimpan (' + synced.length + ' folder).',
       data: synced
     };
   });
@@ -444,16 +480,18 @@ function handleSyncDriveFolders_(payload) {
 function handleArchiveReportPdf_(payload) {
   return withLock_(function () {
     var ss = getSpreadsheet_();
-    var foldersSheet = ensureSheet_(ss, SHEETS.DRIVE_FOLDERS);
-    var logSheet = ensureSheet_(ss, SHEETS.ARCHIVE_LOGS);
-    var folderRows = readRowsAsObjects_(foldersSheet);
+    var cfgSheet = ensureSheet_(ss, SHEETS.PENGATURAN);
+    var nilaiSheet = ensureSheet_(ss, SHEETS.NILAI_BTHQ);
+    var cfgMap = readConfigMap_(cfgSheet);
+    var settings = cfgMap['SCHOOL_SETTINGS'] || {};
+    var folders = Array.isArray(settings.driveFolders) ? settings.driveFolders : [];
+
     var targetFolder = null;
     var folderKey = String(payload.folderKey || 'RAPOR_PDF');
-
-    for (var i = 0; i < folderRows.length; i++) {
-      if (String(folderRows[i].key) === folderKey && folderRows[i].folderId) {
+    for (var i = 0; i < folders.length; i++) {
+      if (String(folders[i].key) === folderKey && folders[i].folderId) {
         try {
-          targetFolder = DriveApp.getFolderById(String(folderRows[i].folderId));
+          targetFolder = DriveApp.getFolderById(String(folders[i].folderId));
         } catch (e) {
           targetFolder = null;
         }
@@ -462,8 +500,9 @@ function handleArchiveReportPdf_(payload) {
     }
 
     if (!targetFolder) {
-      var root = CONFIG.DEFAULT_ROOT_DRIVE_FOLDER_ID
-        ? DriveApp.getFolderById(extractDriveFolderId_(CONFIG.DEFAULT_ROOT_DRIVE_FOLDER_ID))
+      var rootId = extractDriveFolderId_(settings.rootDriveFolderId || CONFIG.DEFAULT_ROOT_DRIVE_FOLDER_ID);
+      var root = rootId
+        ? DriveApp.getFolderById(rootId)
         : getOrCreateFolder_(DriveApp.getRootFolder(), 'BTHQ_Smart_Grade');
       targetFolder = getOrCreateFolder_(root, '01_Arsip_Rapor_BTHQ');
     }
@@ -487,31 +526,25 @@ function handleArchiveReportPdf_(payload) {
     var pdfBlob = htmlBlob.getAs('application/pdf').setName(safeFileName);
     var createdFile = targetFolder.createFile(pdfBlob);
 
-    var logRow = {
-      id: 'arc-' + new Date().getTime(),
-      studentId: String(payload.studentId || ''),
-      studentName: String(payload.studentName || ''),
-      className: String(payload.className || ''),
-      semester: String(payload.semester || ''),
-      academicYear: String(payload.academicYear || ''),
-      fileName: safeFileName,
-      fileId: createdFile.getId(),
-      fileUrl: createdFile.getUrl(),
-      createdAt: new Date().toISOString()
-    };
-
-    upsertRowByHeader_(logSheet, SHEETS.ARCHIVE_LOGS.headers, 'id', logRow);
+    // Perbarui kolom linkArsipPdf pada baris nilai siswa terkait
+    if (payload.studentId) {
+      upsertRowByCompositeKey_(nilaiSheet, ['studentId'], {
+        studentId: String(payload.studentId),
+        linkArsipPdf: createdFile.getUrl(),
+        diperbarui: new Date().toISOString()
+      });
+    }
 
     return {
       ok: true,
-      message: 'Rapor PDF berhasil diarsipkan ke Google Drive.',
+      message: 'Salinan PDF Rapor berhasil disimpan.',
       data: { fileId: createdFile.getId(), fileUrl: createdFile.getUrl() }
     };
   });
 }
 
 /* ============================================================================
- * DYNAMIC HEADER MAPPING & UTILITY FUNCTIONS
+ * PEMETAAN KOLOM DINAMIS & UTILITAS
  * ========================================================================== */
 
 function getSpreadsheet_() {
@@ -524,7 +557,7 @@ function getSpreadsheet_() {
 function withLock_(fn) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) {
-    return { ok: false, message: 'Server sibuk memproses permintaan lain. Silakan coba beberapa detik lagi.' };
+    return { ok: false, message: 'Layanan sedang sibuk. Mohon tunggu sebentar lalu coba lagi.' };
   }
   try {
     return fn();
@@ -543,7 +576,6 @@ function ensureSheet_(ss, def) {
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, def.headers.length).setFontWeight('bold');
   } else {
-    // Ensure any newly introduced columns exist at the end dynamically
     var currentHeaders = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
     var map = {};
     for (var i = 0; i < currentHeaders.length; i++) {
@@ -567,7 +599,7 @@ function getHeaderMap_(sheet) {
   var map = {};
   for (var i = 0; i < headers.length; i++) {
     var name = String(headers[i]).trim();
-    if (name) map[name] = i + 1; // 1-indexed column number
+    if (name) map[name] = i + 1;
   }
   return map;
 }
@@ -595,208 +627,153 @@ function readRowsAsObjects_(sheet) {
   return result;
 }
 
-function upsertRowByHeader_(sheet, expectedHeaders, keyField, obj) {
+function upsertRowByCompositeKey_(sheet, keyFields, obj) {
   var headerMap = getHeaderMap_(sheet);
   var lastCol = sheet.getLastColumn();
-  var keyCol = headerMap[keyField];
+  var lastRow = sheet.getLastRow();
   var targetRow = -1;
 
-  if (keyCol && sheet.getLastRow() >= 2) {
-    var keyVals = sheet.getRange(2, keyCol, sheet.getLastRow() - 1, 1).getValues();
-    for (var i = 0; i < keyVals.length; i++) {
-      if (String(keyVals[i][0]) === String(obj[keyField])) {
-        targetRow = i + 2;
+  if (lastRow >= 2) {
+    var existing = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    for (var r = 0; r < existing.length; r++) {
+      var allMatch = true;
+      for (var k = 0; k < keyFields.length; k++) {
+        var col = headerMap[keyFields[k]];
+        if (!col || String(existing[r][col - 1]) !== String(obj[keyFields[k]])) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (allMatch) {
+        targetRow = r + 2;
         break;
       }
     }
   }
 
   var rowValues = [];
-  for (var c = 1; c <= lastCol; c++) {
-    rowValues.push('');
-  }
-
   if (targetRow > 0) {
     rowValues = sheet.getRange(targetRow, 1, 1, lastCol).getValues()[0];
   } else {
-    targetRow = sheet.getLastRow() + 1;
+    targetRow = lastRow + 1;
+    for (var c = 1; c <= lastCol; c++) rowValues.push('');
   }
 
   var headers = Object.keys(headerMap);
+  var textCols = { wa: true, kode: true, nis: true, id: true, studentId: true, indukId: true, groupId: true };
+
   for (var h = 0; h < headers.length; h++) {
     var colName = headers[h];
     if (Object.prototype.hasOwnProperty.call(obj, colName)) {
       var colIdx = headerMap[colName] - 1;
       var val = obj[colName];
-      // Preserve leading zero for WA numbers, NIS, and IDs as plain text
-      if (colName === 'waNumber' || colName === 'parentWa' || colName === 'nis' || colName === 'id') {
-        rowValues[colIdx] = "'" + String(val == null ? '' : val);
-      } else {
-        rowValues[colIdx] = val;
-      }
+      rowValues[colIdx] = textCols[colName] ? "'" + String(val == null ? '' : val) : val;
     }
   }
 
-  var range = sheet.getRange(targetRow, 1, 1, lastCol);
-  range.setValues([rowValues]);
+  sheet.getRange(targetRow, 1, 1, lastCol).setValues([rowValues]);
 }
 
-function replaceAllRowsByHeader_(sheet, expectedHeaders, list) {
-  var headerMap = getHeaderMap_(sheet);
-  var lastCol = sheet.getLastColumn();
-  var lastRow = sheet.getLastRow();
-
-  if (lastRow >= 2) {
-    sheet.getRange(2, 1, lastRow - 1, lastCol).clearContent();
+function readConfigMap_(cfgSheet) {
+  var rows = readRowsAsObjects_(cfgSheet);
+  var out = {};
+  for (var i = 0; i < rows.length; i++) {
+    var k = String(rows[i].kunci || '').trim();
+    if (!k) continue;
+    out[k] = safeJsonParse_(rows[i].nilaiJson, null);
   }
-
-  if (!list || list.length === 0) return;
-
-  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
-  var matrix = [];
-  for (var i = 0; i < list.length; i++) {
-    var item = list[i];
-    var row = [];
-    for (var c = 0; c < headers.length; c++) {
-      var colName = String(headers[c]).trim();
-      var val = Object.prototype.hasOwnProperty.call(item, colName) ? item[colName] : '';
-      if (colName === 'id' || colName === 'waNumber' || colName === 'parentWa' || colName === 'nis') {
-        row.push("'" + String(val == null ? '' : val));
-      } else {
-        row.push(val);
-      }
-    }
-    matrix.push(row);
-  }
-  sheet.getRange(2, 1, matrix.length, lastCol).setValues(matrix);
+  return out;
 }
 
 function readFullDatabase_(ss) {
   var out = {};
+  var cfgSheet = ss.getSheetByName(SHEETS.PENGATURAN.name);
+  var dataSheet = ss.getSheetByName(SHEETS.DATA_SEKOLAH.name);
+  var nilaiSheet = ss.getSheetByName(SHEETS.NILAI_BTHQ.name);
 
-  var userRows = readRowsAsObjects_(ss.getSheetByName(SHEETS.USERS.name));
-  if (userRows.length > 0) {
-    out.teachers = userRows.map(normalizeTeacher_);
+  if (cfgSheet) {
+    var cfgMap = readConfigMap_(cfgSheet);
+    if (cfgMap['SCHOOL_SETTINGS']) out.settings = cfgMap['SCHOOL_SETTINGS'];
+    if (Array.isArray(cfgMap['RUBRIC_ITEMS'])) out.rubricItems = cfgMap['RUBRIC_ITEMS'];
+    if (Array.isArray(cfgMap['PREDICATE_RULES'])) out.predicateRules = cfgMap['PREDICATE_RULES'];
   }
 
-  var studentRows = readRowsAsObjects_(ss.getSheetByName(SHEETS.STUDENTS.name));
-  if (studentRows.length > 0) {
-    out.students = studentRows.map(function (r) {
-      return {
-        id: String(r.id || ''),
-        nis: String(r.nis || ''),
-        name: String(r.name || ''),
-        className: String(r.className || ''),
-        halaqah: String(r.halaqah || ''),
-        teacherId: String(r.teacherId || ''),
-        gender: r.gender === 'P' ? 'P' : 'L',
-        parentWa: sanitizeDigits_(r.parentWa),
-        active: toBool_(r.active),
-        createdAt: String(r.createdAt || '')
-      };
-    });
-  }
+  if (dataSheet) {
+    var rows = readRowsAsObjects_(dataSheet);
+    var teachers = [];
+    var groups = [];
+    var students = [];
 
-  var rubRows = readRowsAsObjects_(ss.getSheetByName(SHEETS.RUBRIC_ITEMS.name));
-  if (rubRows.length > 0) {
-    out.rubricItems = rubRows.map(function (r) {
-      return {
-        id: String(r.id || ''),
-        category: String(r.category || 'aspek'),
-        code: String(r.code || ''),
-        name: String(r.name || ''),
-        weight: Number(r.weight || 0),
-        order: Number(r.order || 1),
-        active: toBool_(r.active),
-        defaultNote: String(r.defaultNote || '')
-      };
-    });
-  }
-
-  var predRows = readRowsAsObjects_(ss.getSheetByName(SHEETS.PREDICATE_RULES.name));
-  if (predRows.length > 0) {
-    out.predicateRules = predRows.map(function (r) {
-      return {
-        id: String(r.id || ''),
-        letter: String(r.letter || ''),
-        minScore: Number(r.minScore || 0),
-        maxScore: Number(r.maxScore || 100),
-        label: String(r.label || ''),
-        description: String(r.description || '')
-      };
-    });
-  }
-
-  var asmRows = readRowsAsObjects_(ss.getSheetByName(SHEETS.ASSESSMENTS.name));
-  if (asmRows.length > 0) {
-    var map = {};
-    for (var i = 0; i < asmRows.length; i++) {
-      var a = asmRows[i];
-      var sid = String(a.studentId || '');
-      if (!sid) continue;
-      map[sid] = {
-        id: String(a.id || 'asm-' + sid),
-        studentId: sid,
-        semester: String(a.semester || ''),
-        academicYear: String(a.academicYear || ''),
-        tilawahLevel: String(a.tilawahLevel || ''),
-        tilawahScores: safeJsonParse_(a.tilawahScoresJson, []),
-        tahfidzSurahs: safeJsonParse_(a.tahfidzSurahsJson, []),
-        aspekScores: safeJsonParse_(a.aspekScoresJson, []),
-        notes: safeJsonParse_(a.notesJson, {
-          wafaTarget: '',
-          wafaAchievement: '',
-          hafalanTarget: '',
-          hafalanAchievement: '',
-          closingNote: ''
-        }),
-        updatedBy: String(a.updatedBy || ''),
-        updatedAt: String(a.updatedAt || ''),
-        driveArchiveUrl: String(a.driveArchiveUrl || '')
-      };
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var jenis = String(r.jenis || '').trim();
+      if (jenis === 'GURU') {
+        teachers.push(rowToTeacher_(r));
+      } else if (jenis === 'KELOMPOK') {
+        var gExtra = safeJsonParse_(r.extraJson, {});
+        groups.push({
+          id: String(r.id || ''),
+          name: String(r.nama || ''),
+          gradeLevel: String(r.kelas || r.kode || ''),
+          teacherId: String(r.indukId || ''),
+          subject: String(r.mapel || 'BTHQ'),
+          active: toBool_(r.aktif),
+          createdAt: String(gExtra.createdAt || '')
+        });
+      } else if (jenis === 'SISWA') {
+        var sExtra = safeJsonParse_(r.extraJson, {});
+        students.push({
+          id: String(r.id || ''),
+          nis: String(r.kode || ''),
+          name: String(r.nama || ''),
+          groupId: String(r.indukId || ''),
+          className: String(r.kelas || ''),
+          halaqah: String(sExtra.halaqah || ''),
+          teacherId: String(r.peran || ''),
+          gender: r.gender === 'P' ? 'P' : 'L',
+          parentWa: sanitizeDigits_(r.wa),
+          active: toBool_(r.aktif),
+          createdAt: String(sExtra.createdAt || '')
+        });
+      }
     }
-    out.assessments = map;
+
+    if (teachers.length > 0) out.teachers = teachers;
+    if (groups.length > 0) out.groups = groups;
+    if (students.length > 0) out.students = students;
   }
 
-  var setRows = readRowsAsObjects_(ss.getSheetByName(SHEETS.SETTINGS.name));
-  var folderRows = readRowsAsObjects_(ss.getSheetByName(SHEETS.DRIVE_FOLDERS.name));
-  if (setRows.length > 0 || folderRows.length > 0) {
-    var settingsObj = {};
-    for (var s = 0; s < setRows.length; s++) {
-      var k = String(setRows[s].key || '');
-      var v = setRows[s].value;
-      if (!k) continue;
-      settingsObj[k] = k === 'kkm' ? Number(v) : String(v == null ? '' : v);
+  if (nilaiSheet) {
+    var nRows = readRowsAsObjects_(nilaiSheet);
+    if (nRows.length > 0) {
+      var asmMap = {};
+      for (var n = 0; n < nRows.length; n++) {
+        var nr = nRows[n];
+        var sid = String(nr.studentId || '');
+        if (!sid) continue;
+        var parsed = safeJsonParse_(nr.detailJson, null);
+        if (parsed) {
+          if (nr.linkArsipPdf) parsed.driveArchiveUrl = String(nr.linkArsipPdf);
+          asmMap[sid] = parsed;
+        }
+      }
+      out.assessments = asmMap;
     }
-    if (folderRows.length > 0) {
-      settingsObj.driveFolders = folderRows.map(function (f) {
-        return {
-          id: String(f.id || ''),
-          key: String(f.key || ''),
-          label: String(f.label || ''),
-          folderName: String(f.folderName || ''),
-          namingPattern: String(f.namingPattern || ''),
-          folderId: String(f.folderId || ''),
-          folderUrl: String(f.folderUrl || ''),
-          active: toBool_(f.active)
-        };
-      });
-    }
-    out.settings = settingsObj;
   }
 
   return out;
 }
 
-function normalizeTeacher_(r) {
+function rowToTeacher_(r) {
+  var extra = safeJsonParse_(r.extraJson, {});
   return {
     id: String(r.id || ''),
-    name: String(r.name || ''),
-    waNumber: sanitizeDigits_(r.waNumber),
-    role: String(r.role) === 'superadmin' ? 'superadmin' : 'guru',
-    halaqah: String(r.halaqah || ''),
-    active: toBool_(r.active),
-    createdAt: String(r.createdAt || '')
+    name: String(r.nama || ''),
+    waNumber: sanitizeDigits_(r.wa),
+    role: String(r.peran) === 'superadmin' ? 'superadmin' : 'guru',
+    halaqah: String(r.kelas || ''),
+    active: toBool_(r.aktif),
+    createdAt: String(extra.createdAt || '')
   };
 }
 
@@ -827,9 +804,7 @@ function extractDriveFolderId_(input) {
 
 function getOrCreateFolder_(parent, folderName) {
   var iter = parent.getFoldersByName(folderName);
-  if (iter.hasNext()) {
-    return iter.next();
-  }
+  if (iter.hasNext()) return iter.next();
   return parent.createFolder(folderName);
 }
 

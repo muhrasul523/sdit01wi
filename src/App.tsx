@@ -21,7 +21,7 @@ const AppRoutes: React.FC = () => {
         <div className="prism-glass rounded-3xl px-8 py-6 max-w-sm w-full">
           <SlidingPuzzleLoader
             title="Menyiapkan BTHQ Smart Grade"
-            subtitle="Memuat konfigurasi sekolah, rubrik penilaian, dan sesi pengguna…"
+            subtitle="Memuat data penilaian dan rapor siswa…"
           />
         </div>
       </div>
