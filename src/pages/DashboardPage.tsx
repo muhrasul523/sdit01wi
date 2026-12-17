@@ -107,6 +107,7 @@ export const DashboardPage: React.FC = () => {
             Ringkasan Penilaian BTHQ
           </h1>
           <p className="text-sm text-slate-600 dark:text-sky-200/80">
+            {!isSuperadmin && currentUser?.name ? `Pengajar: ${currentUser.name} · ` : ''}
             {db.settings.schoolName} · Semester {db.settings.semester} {db.settings.academicYear} · KKM{' '}
             <span className="font-score font-semibold">{db.settings.kkm}</span>
           </p>
@@ -118,7 +119,7 @@ export const DashboardPage: React.FC = () => {
             className="inline-flex items-center gap-2 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/80 dark:bg-slate-900/70 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-sky-100 hover:bg-sky-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
           >
             <FolderKanban className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
-            <span>Kelola Kelas &amp; Siswa</span>
+            <span>{isSuperadmin ? 'Kelola Kelas & Siswa' : 'Kelompok & Siswa Saya'}</span>
           </Link>
           <Link
             to="/rapor"

@@ -65,7 +65,10 @@ export const RaporPage: React.FC = () => {
   const selectedId = searchParams.get('student') || activeStudents[0]?.id || '';
   const student = activeStudents.find((s) => s.id === selectedId) || activeStudents[0];
   const assessment = student ? db.assessments[student.id] : undefined;
-  const teacher = student ? db.teachers.find((t) => t.id === student.teacherId) : undefined;
+  const teacher = student
+    ? db.teachers.find((t) => t.id === student.teacherId) ||
+      (!isSuperadmin && currentUser?.role === 'guru' ? currentUser : undefined)
+    : undefined;
 
   const tilawahRubrics = useMemo(
     () =>
@@ -407,25 +410,33 @@ export const RaporPage: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>Unggah TTD</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={(e) => handleUploadSignature(e, 'kepsek')}
-                    />
-                  </label>
-                  {activePrincipalSignature && (
-                    <button
-                      type="button"
-                      onClick={() => void handleClearSignature('kepsek')}
-                      className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Hapus</span>
-                    </button>
+                  {isSuperadmin ? (
+                    <>
+                      <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Unggah TTD</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={(e) => handleUploadSignature(e, 'kepsek')}
+                        />
+                      </label>
+                      {activePrincipalSignature && (
+                        <button
+                          type="button"
+                          onClick={() => void handleClearSignature('kepsek')}
+                          className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Gambar TTD Kepala Sekolah diatur oleh Admin Sekolah. Anda tetap dapat mengaktifkan atau menonaktifkan tampilannya.
+                    </span>
                   )}
                 </div>
               </div>

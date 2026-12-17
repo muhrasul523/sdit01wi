@@ -13,6 +13,7 @@ import {
   Save,
   Trash2,
   Upload,
+  UserCheck,
 } from 'lucide-react';
 import codeGsRaw from '../../apps_script/Code.gs?raw';
 import { useApp } from '../context/AppContext';
@@ -20,8 +21,9 @@ import { DriveFolderConfig, SchoolSettings } from '../types/bthq';
 import { clampScore } from '../utils/formatters';
 import { OnOffLabelToggle } from '../components/ui/Toggles';
 import { StripedProgressBar } from '../components/ui/Loaders';
+import { TeacherManagerPanel } from '../components/teachers/TeacherManagerPanel';
 
-type SettingsTab = 'identity' | 'branding' | 'drive' | 'connection' | 'codegs';
+type SettingsTab = 'identity' | 'teachers' | 'branding' | 'drive' | 'connection' | 'codegs';
 
 const SETTINGS_TABS: Array<{
   id: SettingsTab;
@@ -30,10 +32,11 @@ const SETTINGS_TABS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'identity', label: '1. Identitas & TTD', shortLabel: 'Identitas', icon: Building2 },
-  { id: 'branding', label: '2. Logo & WA', shortLabel: 'Logo & WA', icon: Image },
-  { id: 'drive', label: '3. Google Drive', shortLabel: 'Drive', icon: FolderSync },
-  { id: 'connection', label: '4. Koneksi Sheet', shortLabel: 'Koneksi', icon: Database },
-  { id: 'codegs', label: '5. Kode Code.gs', shortLabel: 'Code.gs', icon: Code2 },
+  { id: 'teachers', label: '2. Kelola Guru', shortLabel: 'Guru', icon: UserCheck },
+  { id: 'branding', label: '3. Logo & WA', shortLabel: 'Logo & WA', icon: Image },
+  { id: 'drive', label: '4. Google Drive', shortLabel: 'Drive', icon: FolderSync },
+  { id: 'connection', label: '5. Koneksi Sheet', shortLabel: 'Koneksi', icon: Database },
+  { id: 'codegs', label: '6. Kode Code.gs', shortLabel: 'Code.gs', icon: Code2 },
 ];
 
 function extractDriveId(input: string): string {
@@ -100,8 +103,12 @@ export const SettingsPage: React.FC = () => {
     e.target.value = '';
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSave = async () => {
+    if (!form.schoolName.trim()) {
+      showToast('error', 'Nama sekolah tidak boleh kosong.');
+      setActiveTab('identity');
+      return;
+    }
     setProgress({ pct: 25, label: 'Menyimpan identitas & konfigurasi sekolah…' });
     await new Promise((r) => setTimeout(r, 140));
     setProgress({ pct: 70, label: 'Menerapkan pengaturan & menyimpan ke Spreadsheet…' });
@@ -205,26 +212,31 @@ export const SettingsPage: React.FC = () => {
     showToast('success', 'File Code.gs berhasil diunduh.');
   };
 
+  const showSaveSchoolBtn = activeTab !== 'teachers' && activeTab !== 'codegs';
+
   return (
-    <form onSubmit={handleSave} className="space-y-4">
+    <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-0.5">
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-sky-50">
             Pengaturan Superadmin
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-sky-200/80">
-            Atur identitas sekolah, TTD rapor, logo, preview WA, Google Drive, dan kode Code.gs.
+            Atur identitas sekolah, akun guru, TTD rapor, logo, preview WA, Google Drive, dan Code.gs.
           </p>
         </div>
 
-        <button
-          type="submit"
-          disabled={progress !== null}
-          className="prism-cta inline-flex items-center justify-center gap-2 h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer disabled:opacity-60 whitespace-nowrap"
-        >
-          <Save className="h-4 w-4" />
-          <span>{progress !== null ? 'Memproses…' : 'Simpan Pengaturan'}</span>
-        </button>
+        {showSaveSchoolBtn && (
+          <button
+            type="button"
+            onClick={() => void handleSave()}
+            disabled={progress !== null}
+            className="prism-cta inline-flex items-center justify-center gap-2 h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            <Save className="h-4 w-4" />
+            <span>{progress !== null ? 'Memproses…' : 'Simpan Pengaturan'}</span>
+          </button>
+        )}
       </div>
 
       {progress && (
@@ -233,8 +245,8 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* 5 Compact Tabs */}
-      <div className="prism-glass rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+      {/* 6 Compact Tabs */}
+      <div className="prism-glass rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
         {SETTINGS_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -243,19 +255,22 @@ export const SettingsPage: React.FC = () => {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center justify-center gap-2 h-10 rounded-xl px-3 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 h-10 rounded-xl px-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                 active
                   ? 'prism-cta text-white shadow-sm'
                   : 'text-slate-600 dark:text-sky-200/80 hover:bg-sky-100/70 dark:hover:bg-sky-900/40'
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" />
-              <span className="hidden xl:inline truncate">{tab.label}</span>
-              <span className="xl:hidden truncate">{tab.shortLabel}</span>
+              <span className="hidden 2xl:inline truncate">{tab.label}</span>
+              <span className="2xl:hidden truncate">{tab.shortLabel}</span>
             </button>
           );
         })}
       </div>
+
+      {/* TAB 2: KELOLA AKUN GURU (NAMA, JENIS KELAMIN, WA) */}
+      {activeTab === 'teachers' && <TeacherManagerPanel showHeader={true} />}
 
       {/* TAB 1: IDENTITAS SEKOLAH, KOP ARAB & TTD OPSIONAL */}
       {activeTab === 'identity' && (
@@ -881,6 +896,6 @@ export const SettingsPage: React.FC = () => {
           </pre>
         </section>
       )}
-    </form>
+    </div>
   );
 };

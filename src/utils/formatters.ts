@@ -16,6 +16,17 @@ export function sanitizePhoneDigits(raw: string): string {
 }
 
 /**
+ * Normalize Indonesian WA numbers so 62812... and 0812... match reliably.
+ */
+export function normalizePhoneKey(raw: string): string {
+  const digits = sanitizePhoneDigits(raw);
+  if (digits.startsWith('62') && digits.length >= 10) {
+    return '0' + digits.slice(2);
+  }
+  return digits;
+}
+
+/**
  * Format person name according to CAPS or PROPER mode.
  * Special Proper Case rule: characters immediately following a single/double quote (' or ")
  * MUST remain lowercase (e.g., "syafi'i" -> "Syafi'i", "ma'ruf" -> "Ma'ruf", "al-'aziz" -> "Al-'aziz").

@@ -79,7 +79,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   };
 
   const isSuperadmin = currentUser?.role === 'superadmin';
-  const visibleItems = NAV_ITEMS.filter((item) => !item.superadminOnly || isSuperadmin);
+  const visibleItems = NAV_ITEMS.filter((item) => !item.superadminOnly || isSuperadmin).map(
+    (item) =>
+      item.to === '/people' && !isSuperadmin
+        ? { ...item, label: 'Kelas & Siswa Saya', shortLabel: 'Siswa' }
+        : item
+  );
 
   const currentPage =
     visibleItems.find((item) =>

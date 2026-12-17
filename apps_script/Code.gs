@@ -184,13 +184,14 @@ function handleLoginByWa_(payload) {
   if (!waDigits || waDigits.length < 9) {
     return { ok: false, message: 'Nomor WhatsApp minimal 9 digit angka.' };
   }
+  var targetKey = normalizePhoneKey_(waDigits);
 
   var ss = getSpreadsheet_();
   var sheet = ensureSheet_(ss, SHEETS.DATA_SEKOLAH);
   var rows = readRowsAsObjects_(sheet);
 
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i].jenis) === 'GURU' && sanitizeDigits_(rows[i].wa) === waDigits) {
+    if (String(rows[i].jenis) === 'GURU' && normalizePhoneKey_(rows[i].wa) === targetKey) {
       var user = rowToTeacher_(rows[i]);
       if (!user.active) {
         return { ok: false, message: 'Akun Anda sedang nonaktif. Silakan hubungi admin sekolah.' };
@@ -216,14 +217,15 @@ function handleSaveTeacher_(payload) {
       return { ok: false, message: 'Nomor WhatsApp guru minimal 9 digit angka.' };
     }
 
-    // Cegah duplikasi nomor WA guru lain
+    // Cegah duplikasi nomor WA guru lain (mendukung 08... maupun 628...)
     if (cleanWa) {
+      var cleanKey = normalizePhoneKey_(cleanWa);
       var existing = readRowsAsObjects_(sheet);
       for (var i = 0; i < existing.length; i++) {
         if (
           String(existing[i].jenis) === 'GURU' &&
           String(existing[i].id) !== String(teacher.id) &&
-          sanitizeDigits_(existing[i].wa) === cleanWa
+          normalizePhoneKey_(existing[i].wa) === cleanKey
         ) {
           return { ok: false, message: 'Nomor WA ' + cleanWa + ' sudah dipakai guru lain.' };
         }
@@ -240,7 +242,7 @@ function handleSaveTeacher_(payload) {
       peran: teacher.role === 'superadmin' ? 'superadmin' : 'guru',
       kelas: String(teacher.halaqah || ''),
       mapel: 'BTHQ',
-      gender: '',
+      gender: teacher.gender === 'P' ? 'P' : 'L',
       aktif: Boolean(teacher.active),
       extraJson: JSON.stringify({
         createdAt: teacher.createdAt || new Date().toISOString(),
@@ -775,6 +777,7 @@ function rowToTeacher_(r) {
   return {
     id: String(r.id || ''),
     name: String(r.nama || ''),
+    gender: r.gender === 'P' ? 'P' : 'L',
     waNumber: sanitizeDigits_(r.wa),
     role: String(r.peran) === 'superadmin' ? 'superadmin' : 'guru',
     halaqah: String(r.kelas || ''),
@@ -786,6 +789,14 @@ function rowToTeacher_(r) {
 
 function sanitizeDigits_(val) {
   return String(val == null ? '' : val).replace(/\D+/g, '');
+}
+
+function normalizePhoneKey_(val) {
+  var digits = sanitizeDigits_(val);
+  if (digits.indexOf('62') === 0 && digits.length >= 10) {
+    return '0' + digits.substring(2);
+  }
+  return digits;
 }
 
 function toBool_(val) {

@@ -16,6 +16,7 @@ import {
 import {
   applyRuntimeBranding,
   calculateOverallAssessment,
+  normalizePhoneKey,
   sanitizePhoneDigits,
 } from '../utils/formatters';
 
@@ -39,7 +40,7 @@ interface AppContextValue {
   loginWithCredential: (rawInput: string) => Promise<{ ok: boolean; message: string }>;
   logout: () => void;
   setNameCaseMode: (mode: NameCaseMode) => void;
-  upsertTeacher: (teacher: TeacherUser) => Promise<void>;
+  upsertTeacher: (teacher: TeacherUser) => Promise<boolean>;
   deleteTeacher: (teacherId: string) => Promise<void>;
   upsertGroup: (group: ClassGroup) => Promise<void>;
   deleteGroup: (groupId: string) => Promise<void>;
@@ -207,6 +208,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           db.teachers.find((t) => t.role === 'superadmin') || {
             id: 'usr-super-1',
             name: 'ADMIN SEKOLAH',
+            gender: 'L' as const,
             waNumber: '',
             role: 'superadmin' as const,
             halaqah: 'Pengelola Utama',
@@ -215,6 +217,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
         setCurrentUser(superUser);
         localStorage.setItem(SESSION_KEY, JSON.stringify(superUser));
+        if (effectiveGasUrl) {
+          void gasApi
+            .fetchBootstrap(effectiveGasUrl)
+            .then((bootRes) => {
+              if (bootRes.ok && bootRes.data) applyRemoteSnapshot(bootRes.data);
+            })
+            .catch(() => {});
+        }
         return { ok: true, message: `Selamat datang, ${superUser.name}.` };
       }
 
@@ -233,6 +243,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
             setCurrentUser(res.data);
             localStorage.setItem(SESSION_KEY, JSON.stringify(res.data));
+            try {
+              const bootRes = await gasApi.fetchBootstrap(effectiveGasUrl);
+              if (bootRes.ok && bootRes.data) {
+                applyRemoteSnapshot(bootRes.data);
+              }
+            } catch {
+              // Abaikan jika gagal memuat snapshot sekunder
+            }
             return { ok: true, message: `Selamat datang, ${res.data.name}.` };
           }
           return {
@@ -247,8 +265,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
 
+      const targetKey = normalizePhoneKey(digits);
       const found = db.teachers.find(
-        (t) => t.role !== 'superadmin' && sanitizePhoneDigits(t.waNumber) === digits
+        (t) => t.role !== 'superadmin' && normalizePhoneKey(t.waNumber) === targetKey
       );
       if (!found) {
         return {
@@ -263,7 +282,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.setItem(SESSION_KEY, JSON.stringify(found));
       return { ok: true, message: `Selamat datang, ${found.name}.` };
     },
-    [db.teachers, effectiveGasUrl]
+    [db.teachers, effectiveGasUrl, applyRemoteSnapshot]
   );
 
   const logout = useCallback(() => {
@@ -279,11 +298,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const upsertTeacher = useCallback(
-    async (teacher: TeacherUser) => {
+    async (teacher: TeacherUser): Promise<boolean> => {
+      const cleanWa = sanitizePhoneDigits(teacher.waNumber);
+      if (teacher.role !== 'superadmin' && cleanWa.length < 9) {
+        showToast('error', 'Nomor WhatsApp guru minimal 9 digit angka.');
+        return false;
+      }
+
+      const targetKey = normalizePhoneKey(cleanWa);
+      if (cleanWa) {
+        const duplicate = db.teachers.find(
+          (t) =>
+            t.role !== 'superadmin' &&
+            t.id !== teacher.id &&
+            normalizePhoneKey(t.waNumber) === targetKey
+        );
+        if (duplicate) {
+          showToast(
+            'error',
+            `Nomor WA ${cleanWa} sudah digunakan oleh ${duplicate.name}.`
+          );
+          return false;
+        }
+      }
+
       const cleanTeacher: TeacherUser = {
         ...teacher,
-        waNumber: sanitizePhoneDigits(teacher.waNumber),
+        gender: teacher.gender === 'P' ? 'P' : 'L',
+        waNumber: cleanWa,
       };
+
       setDb((prev) => {
         const exists = prev.teachers.some((t) => t.id === cleanTeacher.id);
         const teachers = exists
@@ -291,14 +335,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : [...prev.teachers, cleanTeacher];
         return { ...prev, teachers };
       });
+
+      if (currentUser?.id === cleanTeacher.id) {
+        setCurrentUser(cleanTeacher);
+        localStorage.setItem(SESSION_KEY, JSON.stringify(cleanTeacher));
+      }
+
       try {
         const res = await gasApi.saveTeacher(effectiveGasUrl, cleanTeacher);
         showToast(res.ok ? 'success' : 'error', res.message);
+        return res.ok;
       } catch {
         showToast('error', 'Gagal menyimpan data guru. Periksa koneksi internet Anda.');
+        return false;
       }
     },
-    [effectiveGasUrl, showToast]
+    [currentUser?.id, db.teachers, effectiveGasUrl, showToast]
   );
 
   const deleteTeacher = useCallback(

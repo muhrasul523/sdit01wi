@@ -7,6 +7,7 @@ export type AssessmentCategory = 'tilawah' | 'tahfidz' | 'aspek';
 export interface TeacherUser {
   id: string;
   name: string;
+  gender?: 'L' | 'P'; // L = Laki-laki, P = Perempuan
   waNumber: string; // Digits only (0-9) for guru
   role: UserRole;
   halaqah: string;
