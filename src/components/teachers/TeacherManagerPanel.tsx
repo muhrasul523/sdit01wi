@@ -2,9 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Pencil, Plus, Search, Trash2, Upload, UserCheck, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { TeacherUser } from '../../types/bthq';
-import { formatPersonName, sanitizePhoneDigits } from '../../utils/formatters';
-import { OnOffLabelToggle } from '../ui/Toggles';
-import { StripedProgressBar } from '../ui/Loaders';
+import { formatPersonName, normalizePhoneKey, sanitizePhoneDigits } from '../../utils/formatters';
+import { OnOffLabelToggle, SegmentedRadio } from '../ui/Toggles';
 
 interface TeacherManagerPanelProps {
   /** Opsional: tampilkan header judul di dalam kartu (default true) */
@@ -23,8 +22,6 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
   const nameMode = db.settings.nameCaseMode;
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState<'all' | 'L' | 'P'>('all');
-  const [savingPct, setSavingPct] = useState<number | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -118,7 +115,7 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
     e.target.value = '';
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
 
@@ -134,6 +131,15 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
       return;
     }
 
+    const targetKey = normalizePhoneKey(digits);
+    const duplicate = guruList.find(
+      (t) => t.id !== editingId && normalizePhoneKey(t.waNumber) === targetKey
+    );
+    if (duplicate) {
+      setFormError(`Nomor WA ${digits} sudah digunakan oleh ${formatPersonName(duplicate.name, nameMode)}.`);
+      return;
+    }
+
     const record: TeacherUser = {
       id: editingId || `usr-${Date.now()}`,
       name: formattedName,
@@ -146,38 +152,21 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
       createdAt: tCreatedAt || new Date().toISOString(),
     };
 
-    setSavingPct(30);
-    await new Promise((r) => setTimeout(r, 110));
-    setSavingPct(72);
-    const ok = await upsertTeacher(record);
-    setSavingPct(100);
-    await new Promise((r) => setTimeout(r, 200));
-    setSavingPct(null);
-
-    if (ok) {
-      setModalOpen(false);
-    }
+    // Tutup modal langsung & simpan di balik layar agar bisa langsung lanjut bekerja
+    setModalOpen(false);
+    void upsertTeacher(record);
   };
 
-  const handleDelete = async (tc: TeacherUser) => {
+  const handleDelete = (tc: TeacherUser) => {
     const stats = countsByTeacher[tc.id];
     if (stats && (stats.groups > 0 || stats.students > 0)) {
       showToast(
         'info',
-        `${tc.name} masih memiliki ${stats.groups} kelompok dan ${stats.students} siswa. Nonaktifkan akunnya atau pindahkan kelompok terlebih dahulu.`
+        `${formatPersonName(tc.name, nameMode)} masih memiliki ${stats.groups} kelompok dan ${stats.students} siswa. Nonaktifkan akunnya atau pindahkan kelompok terlebih dahulu.`
       );
       return;
     }
-    setDeletingId(tc.id);
-    setSavingPct(45);
-    try {
-      await deleteTeacher(tc.id);
-      setSavingPct(100);
-      await new Promise((r) => setTimeout(r, 180));
-    } finally {
-      setSavingPct(null);
-      setDeletingId(null);
-    }
+    void deleteTeacher(tc.id);
   };
 
   return (
@@ -206,13 +195,9 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
         </div>
       )}
 
-      {savingPct !== null && (
-        <StripedProgressBar progress={savingPct} label="Menyimpan data guru…" />
-      )}
-
       {guruList.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-          <div className="relative sm:col-span-8 min-w-0">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
+          <div className="relative lg:col-span-7 min-w-0">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input
               type="search"
@@ -222,17 +207,17 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
               className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 pl-10 pr-3 text-sm text-slate-900 dark:text-sky-50 placeholder:text-slate-400"
             />
           </div>
-          <div className="sm:col-span-4 min-w-0 flex items-center gap-2">
-            <select
+          <div className="lg:col-span-5 min-w-0 flex items-center gap-2">
+            <SegmentedRadio
               value={genderFilter}
-              onChange={(e) => setGenderFilter(e.target.value as 'all' | 'L' | 'P')}
-              aria-label="Saring jenis kelamin guru"
-              className="prism-control flex-1 min-w-0 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-xs font-semibold text-slate-800 dark:text-sky-100"
-            >
-              <option value="all">Semua Jenis Kelamin</option>
-              <option value="L">Laki-laki</option>
-              <option value="P">Perempuan</option>
-            </select>
+              onChange={setGenderFilter}
+              ariaLabel="Saring jenis kelamin guru"
+              options={[
+                { value: 'all', label: 'Semua' },
+                { value: 'L', label: 'Laki-laki' },
+                { value: 'P', label: 'Perempuan' },
+              ]}
+            />
             {!showHeader && (
               <button
                 type="button"
@@ -240,7 +225,7 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
                 className="prism-cta inline-flex items-center justify-center gap-1.5 h-11 rounded-xl px-4 text-xs font-bold text-white cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Plus className="h-4 w-4" />
-                <span>Tambah Guru</span>
+                <span>Tambah</span>
               </button>
             )}
           </div>
@@ -292,10 +277,11 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
               {filteredGurus.map((tc) => {
                 const stats = countsByTeacher[tc.id] || { groups: 0, students: 0 };
                 const genderLabel = tc.gender === 'P' ? 'Perempuan' : 'Laki-laki';
+                const displayName = formatPersonName(tc.name, nameMode);
                 return (
                   <tr key={tc.id} className="hover:bg-sky-50/70 dark:hover:bg-sky-950/35">
                     <td className="py-3.5 pr-4">
-                      <p className="font-semibold text-slate-900 dark:text-sky-50">{tc.name}</p>
+                      <p className="font-semibold text-slate-900 dark:text-sky-50">{displayName}</p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         {tc.halaqah || 'Pengajar BTHQ'}
                         {tc.signatureUrl ? ' · TTD Tersedia' : ''}
@@ -321,7 +307,7 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
                       <OnOffLabelToggle
                         checked={tc.active}
                         onChange={(val) => void upsertTeacher({ ...tc, active: val })}
-                        ariaLabel={`Status aktif ${tc.name}`}
+                        ariaLabel={`Status aktif ${displayName}`}
                       />
                     </td>
                     <td className="py-3.5 pl-3 text-right whitespace-nowrap">
@@ -330,16 +316,15 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
                           type="button"
                           onClick={() => openEditTeacher(tc)}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border border-sky-200/80 dark:border-cyan-800/50 text-sky-700 dark:text-cyan-300 hover:bg-sky-50 dark:hover:bg-sky-900/50 cursor-pointer"
-                          aria-label={`Ubah ${tc.name}`}
+                          aria-label={`Ubah ${displayName}`}
                         >
                           <Pencil className="h-4 w-4" />
                         </button>
                         <button
                           type="button"
-                          disabled={deletingId === tc.id}
-                          onClick={() => void handleDelete(tc)}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200/80 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer disabled:opacity-50"
-                          aria-label={`Hapus ${tc.name}`}
+                          onClick={() => handleDelete(tc)}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200/80 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                          aria-label={`Hapus ${displayName}`}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -402,8 +387,8 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
                   onChange={(e) => setTName(formatPersonName(e.target.value, nameMode))}
                   placeholder={
                     nameMode === 'CAPS'
-                      ? "USTADZAH KURNIA PUTRI KAHAR, S.P"
-                      : "Ustadzah Kurnia Putri Kahar, S.P"
+                      ? 'USTADZAH KURNIA PUTRI KAHAR, S.P'
+                      : 'Ustadzah Kurnia Putri Kahar, S.P'
                   }
                   className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm font-medium text-slate-900 dark:text-sky-50"
                 />
@@ -414,14 +399,15 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
                   <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
                     Jenis Kelamin
                   </label>
-                  <select
+                  <SegmentedRadio
                     value={tGender}
-                    onChange={(e) => setTGender(e.target.value as 'L' | 'P')}
-                    className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50"
-                  >
-                    <option value="L">Laki-laki</option>
-                    <option value="P">Perempuan</option>
-                  </select>
+                    onChange={setTGender}
+                    ariaLabel="Pilih jenis kelamin guru"
+                    options={[
+                      { value: 'L', label: 'Laki-laki' },
+                      { value: 'P', label: 'Perempuan' },
+                    ]}
+                  />
                 </div>
 
                 <div>
@@ -527,10 +513,9 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
                 </button>
                 <button
                   type="submit"
-                  disabled={savingPct !== null}
-                  className="prism-cta h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+                  className="prism-cta h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer"
                 >
-                  {savingPct !== null ? 'Menyimpan…' : 'Simpan Guru'}
+                  Simpan Guru
                 </button>
               </div>
             </form>

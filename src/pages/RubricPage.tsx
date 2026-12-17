@@ -1,10 +1,20 @@
 import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, Award, ListChecks, Plus, Save, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Award,
+  Check,
+  ListChecks,
+  Plus,
+  RotateCcw,
+  Save,
+  Trash2,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { DEFAULT_PREDICATE_RULES } from '../data/seedData';
 import { AssessmentCategory, PredicateRule, RubricItem } from '../types/bthq';
-import { clampScore } from '../utils/formatters';
+import { clampScore, hasArabicChars } from '../utils/formatters';
 import { OnOffLabelToggle } from '../components/ui/Toggles';
-import { StripedProgressBar } from '../components/ui/Loaders';
 
 type RubricMainTab = 'items' | 'predicates';
 
@@ -15,20 +25,17 @@ const CATEGORY_LABELS: Record<AssessmentCategory, string> = {
 };
 
 export const RubricPage: React.FC = () => {
-  const { db, saveRubricConfig } = useApp();
+  const { db, saveRubricConfig, saveSchoolSettings, showToast } = useApp();
   const [mainTab, setMainTab] = useState<RubricMainTab>('items');
   const [items, setItems] = useState<RubricItem[]>(() => [...db.rubricItems]);
   const [rules, setRules] = useState<PredicateRule[]>(() => [...db.predicateRules]);
+  const [maxScoreDraft, setMaxScoreDraft] = useState<number>(() => db.settings.tilawahBenchmark || 95);
   const [activeCat, setActiveCat] = useState<AssessmentCategory>('aspek');
-  const [progress, setProgress] = useState<number | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
 
   const filteredItems = items
     .filter((r) => r.category === activeCat)
     .sort((a, b) => a.order - b.order);
-
-  const totalWeight = filteredItems
-    .filter((i) => i.active)
-    .reduce((acc, i) => acc + (Number(i.weight) || 0), 0);
 
   const updateItem = (id: string, patch: Partial<RubricItem>) => {
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
@@ -52,7 +59,7 @@ export const RubricPage: React.FC = () => {
       code: `${activeCat.toUpperCase()}_${nextOrder}`,
       name: `Item Baru ${nextOrder}`,
       arabicName: '',
-      weight: 10,
+      weight: 0,
       order: nextOrder,
       active: true,
       defaultNote: 'Keterangan penilaian baru.',
@@ -77,7 +84,7 @@ export const RubricPage: React.FC = () => {
         minScore: 0,
         maxScore: 50,
         label: 'Sangat Perlu Bimbingan',
-        arabicLabel: 'ضعيف جدا',
+        arabicLabel: 'Belum Tuntas',
         description: 'Memerlukan pendampingan khusus.',
       },
     ]);
@@ -88,14 +95,21 @@ export const RubricPage: React.FC = () => {
     setRules((prev) => prev.filter((r) => r.id !== id));
   };
 
-  const handleSave = async () => {
-    setProgress(24);
-    await new Promise((r) => setTimeout(r, 140));
-    setProgress(68);
-    await saveRubricConfig(items, rules);
-    setProgress(100);
-    await new Promise((r) => setTimeout(r, 260));
-    setProgress(null);
+  const applyStandard95Preset = () => {
+    setMaxScoreDraft(95);
+    setRules(DEFAULT_PREDICATE_RULES.map((r) => ({ ...r })));
+    showToast('info', 'Standar nilai maksimal 95 & predikat resmi diterapkan. Klik Simpan untuk menyimpan permanen.');
+  };
+
+  const handleSave = () => {
+    const safeMax = Math.max(50, Math.min(100, Math.round(maxScoreDraft) || 95));
+    setMaxScoreDraft(safeMax);
+    void saveRubricConfig(items, rules);
+    if (safeMax !== db.settings.tilawahBenchmark) {
+      void saveSchoolSettings({ ...db.settings, tilawahBenchmark: safeMax });
+    }
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 1600);
   };
 
   return (
@@ -106,26 +120,19 @@ export const RubricPage: React.FC = () => {
             Rubrik &amp; Skala Nilai BTHQ
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-sky-200/80">
-            Atur item penilaian, teks Arab rapor, bobot, serta rentang predikat (0–100).
+            Atur item penilaian, batas nilai maksimal ({maxScoreDraft}), serta rentang huruf &amp; keterangan rapor. Nilai angka dihitung langsung dari rata-rata tanpa bobot.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => void handleSave()}
-          disabled={progress !== null}
-          className="prism-cta inline-flex items-center justify-center gap-2 h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          onClick={handleSave}
+          className="prism-cta inline-flex items-center justify-center gap-2 h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer whitespace-nowrap"
         >
-          <Save className="h-4 w-4" />
-          <span>{progress !== null ? 'Menyimpan…' : 'Simpan Rubrik & Predikat'}</span>
+          {justSaved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+          <span>{justSaved ? 'Tersimpan' : 'Simpan Rubrik & Predikat'}</span>
         </button>
       </div>
-
-      {progress !== null && (
-        <div className="prism-glass rounded-2xl p-4">
-          <StripedProgressBar progress={progress} label="Menyimpan konfigurasi rubrik penilaian…" />
-        </div>
-      )}
 
       {/* Main 2-Tab Bar */}
       <div className="prism-glass rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 max-w-lg">
@@ -151,7 +158,7 @@ export const RubricPage: React.FC = () => {
           }`}
         >
           <Award className="h-4 w-4" />
-          <span>2. Skala Predikat (0–100)</span>
+          <span>2. Skala Predikat (Maks {maxScoreDraft})</span>
         </button>
       </div>
 
@@ -177,8 +184,8 @@ export const RubricPage: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-3">
-              <span className="font-score text-xs font-semibold text-slate-600 dark:text-sky-200">
-                Total Bobot: {totalWeight}%
+              <span className="text-xs font-medium text-slate-500 dark:text-sky-300/80">
+                Perhitungan: Rata-rata langsung (tanpa bobot)
               </span>
               <button
                 type="button"
@@ -198,7 +205,6 @@ export const RubricPage: React.FC = () => {
                   <th className="py-2.5 pr-3 w-20">Urutan</th>
                   <th className="py-2.5 px-3">Nama Item</th>
                   <th className="py-2.5 px-3 w-36">Teks Arab Rapor</th>
-                  <th className="py-2.5 px-3 w-24">Bobot (%)</th>
                   <th className="py-2.5 px-3">Keterangan Standar</th>
                   <th className="py-2.5 px-3">Aktif</th>
                   <th className="py-2.5 pl-2 text-right">Hapus</th>
@@ -252,18 +258,6 @@ export const RubricPage: React.FC = () => {
                     </td>
                     <td className="py-3 px-3">
                       <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={item.weight}
-                        onChange={(e) =>
-                          updateItem(item.id, { weight: clampScore(e.target.value) })
-                        }
-                        className="font-score w-20 h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 text-right text-sm font-bold text-slate-900 dark:text-sky-50"
-                      />
-                    </td>
-                    <td className="py-3 px-3">
-                      <input
                         type="text"
                         value={item.defaultNote}
                         onChange={(e) => updateItem(item.id, { defaultNote: e.target.value })}
@@ -295,26 +289,56 @@ export const RubricPage: React.FC = () => {
         </section>
       )}
 
-      {/* TAB 2: PREDICATE SCALE */}
+      {/* TAB 2: PREDICATE SCALE & MAX SCORE */}
       {mainTab === 'predicates' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
-            <div>
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-4">
+            <div className="space-y-1">
               <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-                Skala Predikat Huruf &amp; Keterangan Arab (0–100)
+                Skala Predikat Huruf &amp; Keterangan Rapor (0–{maxScoreDraft})
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Menentukan konversi otomatis nilai angka ke predikat huruf dan keterangan Arab di rapor.
+                Menentukan batas nilai tertinggi yang boleh diinput guru serta konversi otomatis ke huruf dan keterangan rapor.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={addRule}
-              className="inline-flex items-center gap-1.5 h-9 rounded-xl bg-sky-600/15 dark:bg-cyan-500/20 px-3.5 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-600/25 cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Tambah Predikat</span>
-            </button>
+
+            <div className="flex flex-wrap items-end gap-2.5">
+              <div>
+                <label
+                  htmlFor="rubric-max-score"
+                  className="block text-[11px] font-semibold text-slate-600 dark:text-sky-200 mb-1"
+                >
+                  Nilai Tertinggi (Maks)
+                </label>
+                <input
+                  id="rubric-max-score"
+                  type="number"
+                  min={50}
+                  max={100}
+                  value={maxScoreDraft}
+                  onChange={(e) => setMaxScoreDraft(clampScore(e.target.value, 100))}
+                  className="font-score w-24 h-9 rounded-xl border border-sky-300/80 dark:border-cyan-700/60 bg-white/95 dark:bg-slate-950/80 px-3 text-right text-sm font-bold text-sky-800 dark:text-cyan-300"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={applyStandard95Preset}
+                className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-teal-300/80 dark:border-teal-700/60 bg-teal-50/90 dark:bg-teal-950/50 px-3 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100 cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Terapkan Standar Maks 95</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={addRule}
+                className="inline-flex items-center gap-1.5 h-9 rounded-xl bg-sky-600/15 dark:bg-cyan-500/20 px-3.5 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-600/25 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Tambah Predikat</span>
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -324,80 +348,85 @@ export const RubricPage: React.FC = () => {
                   <th className="py-2.5 pr-3 w-20">Huruf</th>
                   <th className="py-2.5 px-2 w-24">Min</th>
                   <th className="py-2.5 px-2 w-24">Maks</th>
-                  <th className="py-2.5 px-3 w-32">Teks Arab</th>
+                  <th className="py-2.5 px-3 w-40">Keterangan Rapor (Arab/Teks)</th>
                   <th className="py-2.5 px-3">Label Indonesia</th>
                   <th className="py-2.5 pl-2 text-right">Hapus</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
-                {rules.map((rule) => (
-                  <tr key={rule.id}>
-                    <td className="py-3 pr-3">
-                      <input
-                        type="text"
-                        maxLength={3}
-                        value={rule.letter}
-                        onChange={(e) =>
-                          updateRule(rule.id, { letter: e.target.value.toUpperCase() })
-                        }
-                        className="font-score w-16 h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 text-center font-bold text-sky-800 dark:text-cyan-300"
-                      />
-                    </td>
-                    <td className="py-3 px-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={rule.minScore}
-                        onChange={(e) =>
-                          updateRule(rule.id, { minScore: clampScore(e.target.value) })
-                        }
-                        className="font-score w-20 h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 text-right font-semibold text-slate-900 dark:text-sky-50"
-                      />
-                    </td>
-                    <td className="py-3 px-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={rule.maxScore}
-                        onChange={(e) =>
-                          updateRule(rule.id, { maxScore: clampScore(e.target.value) })
-                        }
-                        className="font-score w-20 h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 text-right font-semibold text-slate-900 dark:text-sky-50"
-                      />
-                    </td>
-                    <td className="py-3 px-3">
-                      <input
-                        type="text"
-                        dir="rtl"
-                        value={rule.arabicLabel || ''}
-                        onChange={(e) => updateRule(rule.id, { arabicLabel: e.target.value })}
-                        placeholder="ممتاز"
-                        className="font-arabic w-28 h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 text-sm font-bold text-slate-900 dark:text-sky-50"
-                      />
-                    </td>
-                    <td className="py-3 px-3">
-                      <input
-                        type="text"
-                        value={rule.label}
-                        onChange={(e) => updateRule(rule.id, { label: e.target.value })}
-                        className="w-full min-w-[180px] h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-xs font-semibold text-slate-900 dark:text-sky-50"
-                      />
-                    </td>
-                    <td className="py-3 pl-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => removeRule(rule.id)}
-                        disabled={rules.length <= 2}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 disabled:opacity-30 cursor-pointer"
-                        aria-label={`Hapus predikat ${rule.letter}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {rules.map((rule) => {
+                  const isArabic = hasArabicChars(rule.arabicLabel);
+                  return (
+                    <tr key={rule.id}>
+                      <td className="py-3 pr-3">
+                        <input
+                          type="text"
+                          maxLength={3}
+                          value={rule.letter}
+                          onChange={(e) =>
+                            updateRule(rule.id, { letter: e.target.value.toUpperCase() })
+                          }
+                          className="font-score w-16 h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 text-center font-bold text-sky-800 dark:text-cyan-300"
+                        />
+                      </td>
+                      <td className="py-3 px-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={rule.minScore}
+                          onChange={(e) =>
+                            updateRule(rule.id, { minScore: clampScore(e.target.value, 100) })
+                          }
+                          className="font-score w-20 h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 text-right font-semibold text-slate-900 dark:text-sky-50"
+                        />
+                      </td>
+                      <td className="py-3 px-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={rule.maxScore}
+                          onChange={(e) =>
+                            updateRule(rule.id, { maxScore: clampScore(e.target.value, 100) })
+                          }
+                          className="font-score w-20 h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 text-right font-semibold text-slate-900 dark:text-sky-50"
+                        />
+                      </td>
+                      <td className="py-3 px-3">
+                        <input
+                          type="text"
+                          dir={isArabic ? 'rtl' : 'ltr'}
+                          value={rule.arabicLabel || ''}
+                          onChange={(e) => updateRule(rule.id, { arabicLabel: e.target.value })}
+                          placeholder="ممتاز / Belum Tuntas"
+                          className={`w-36 h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2.5 font-bold text-slate-900 dark:text-sky-50 ${
+                            isArabic ? 'font-arabic text-sm' : 'text-xs'
+                          }`}
+                        />
+                      </td>
+                      <td className="py-3 px-3">
+                        <input
+                          type="text"
+                          value={rule.label}
+                          onChange={(e) => updateRule(rule.id, { label: e.target.value })}
+                          className="w-full min-w-[180px] h-9 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-xs font-semibold text-slate-900 dark:text-sky-50"
+                        />
+                      </td>
+                      <td className="py-3 pl-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => removeRule(rule.id)}
+                          disabled={rules.length <= 2}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 disabled:opacity-30 cursor-pointer"
+                          aria-label={`Hapus predikat ${rule.letter}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -123,12 +123,12 @@ export const DEFAULT_RUBRIC_ITEMS: RubricItem[] = [
     id: 'rub-asp-5',
     category: 'aspek',
     code: 'ASP_GHORIB',
-    name: 'Wafa Ghorib',
+    name: 'Wafa Gharib',
     arabicName: 'الغريب',
-    weight: 15,
+    weight: 0,
     order: 5,
     active: true,
-    defaultNote: 'Belum Wafa Ghorib',
+    defaultNote: 'Belum Wafa Gharib',
   },
   {
     id: 'rub-asp-6',
@@ -136,10 +136,74 @@ export const DEFAULT_RUBRIC_ITEMS: RubricItem[] = [
     code: 'ASP_TAJWID',
     name: 'Wafa Tajwid',
     arabicName: 'التجويد',
-    weight: 15,
+    weight: 0,
     order: 6,
     active: true,
     defaultNote: 'Belum Wafa Tajwid',
+  },
+];
+
+export const TILAWAH_LEVEL_OPTIONS: string[] = [
+  'Wafa 1',
+  'Wafa 2',
+  'Wafa 3',
+  'Wafa 4',
+  'Wafa 5',
+  'Wafa Gharib',
+  'Wafa Tajwid',
+  "Al-Qur'an",
+  'Dirosa 1',
+  'Dirosa 2',
+  'Dirosa 3',
+  'Dirosa 4',
+  'Tahsin',
+];
+
+export const DEFAULT_PREDICATE_RULES = [
+  {
+    id: 'pred-a',
+    letter: 'A',
+    minScore: 90,
+    maxScore: 95,
+    label: 'Sangat Baik (Mumtaz)',
+    arabicLabel: 'ممتاز',
+    description: 'Menguasai materi dengan sangat fasih, lancar, dan istiqamah.',
+  },
+  {
+    id: 'pred-bplus',
+    letter: 'B+',
+    minScore: 80,
+    maxScore: 89,
+    label: 'Baik Sekali (Jayyid Jiddan)',
+    arabicLabel: 'جيد جدا',
+    description: 'Menguasai materi dengan baik, makhraj dan tajwid terjaga.',
+  },
+  {
+    id: 'pred-b',
+    letter: 'B',
+    minScore: 75,
+    maxScore: 79,
+    label: 'Baik (Jayyid)',
+    arabicLabel: 'جيد',
+    description: 'Mampu membaca dan menghafal sesuai target dengan sedikit arahan.',
+  },
+  {
+    id: 'pred-c',
+    letter: 'C',
+    minScore: 70,
+    maxScore: 74,
+    label: 'Cukup (Maqbul)',
+    arabicLabel: 'مقبول',
+    description: 'Memerlukan penguatan murojaah rutin bersama guru.',
+  },
+  {
+    id: 'pred-d',
+    letter: 'D',
+    minScore: 0,
+    maxScore: 69,
+    label: 'Belum Tuntas',
+    arabicLabel: 'Belum Tuntas',
+    description: 'Memerlukan bimbingan intensif bersama guru dan orang tua.',
   },
 ];
 
@@ -152,53 +216,7 @@ export const INITIAL_DATABASE: AppDatabase = {
   groups: [],
   students: [],
   rubricItems: DEFAULT_RUBRIC_ITEMS,
-  predicateRules: [
-    {
-      id: 'pred-a',
-      letter: 'A',
-      minScore: 90,
-      maxScore: 100,
-      label: 'Sangat Baik (Mumtaz)',
-      arabicLabel: 'ممتاز',
-      description: 'Menguasai materi dengan sangat fasih, lancar, dan istiqamah.',
-    },
-    {
-      id: 'pred-bplus',
-      letter: 'B+',
-      minScore: 80,
-      maxScore: 89,
-      label: 'Baik Sekali (Jayyid Jiddan)',
-      arabicLabel: 'جيد جدا',
-      description: 'Menguasai materi dengan baik, makhraj dan tajwid terjaga.',
-    },
-    {
-      id: 'pred-b',
-      letter: 'B',
-      minScore: 70,
-      maxScore: 79,
-      label: 'Baik (Jayyid)',
-      arabicLabel: 'جيد',
-      description: 'Mampu membaca dan menghafal sesuai target dengan sedikit arahan.',
-    },
-    {
-      id: 'pred-c',
-      letter: 'C',
-      minScore: 60,
-      maxScore: 69,
-      label: 'Cukup (Maqbul)',
-      arabicLabel: 'مقبول',
-      description: 'Memerlukan penguatan murojaah rutin bersama guru.',
-    },
-    {
-      id: 'pred-d',
-      letter: 'D',
-      minScore: 0,
-      maxScore: 59,
-      label: 'Perlu Bimbingan',
-      arabicLabel: 'ضعيف',
-      description: 'Memerlukan bimbingan intensif bersama guru dan orang tua.',
-    },
-  ],
+  predicateRules: DEFAULT_PREDICATE_RULES,
   assessments: {},
   settings: {
     schoolName: 'SDIT WAHDAH ISLAMIYAH 01 MAKASSAR',
@@ -279,7 +297,7 @@ export function createEmptyAssessment(
     subject: 'BTHQ',
     semester,
     academicYear,
-    tilawahLevel: 'WAFA 4',
+    tilawahLevel: 'Wafa 4',
     tilawahScores: rubricItems
       .filter((r) => r.category === 'tilawah' && r.active)
       .sort((a, b) => a.order - b.order)
@@ -295,7 +313,7 @@ export function createEmptyAssessment(
         notApplicable: r.code === 'ASP_GHORIB' || r.code === 'ASP_TAJWID',
         customNote:
           r.code === 'ASP_GHORIB'
-            ? 'Belum Wafa Ghorib'
+            ? 'Belum Wafa Gharib'
             : r.code === 'ASP_TAJWID'
               ? 'Belum Wafa Tajwid'
               : '',

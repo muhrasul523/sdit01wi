@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -15,18 +17,17 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { createEmptyAssessment } from '../data/seedData';
+import { createEmptyAssessment, TILAWAH_LEVEL_OPTIONS } from '../data/seedData';
 import { StudentAssessment, TahfidzSurahEntry } from '../types/bthq';
 import {
   calculateAspekSummary,
   calculateSurahScore,
   calculateTahfidzSummary,
   calculateTilawahSummary,
-  clampScore,
+  formatPersonName,
   getPredicate,
 } from '../utils/formatters';
 import { CheckCrossToggle, NeonToggle, OnOffLabelToggle } from '../components/ui/Toggles';
-import { StripedProgressBar } from '../components/ui/Loaders';
 
 type GradingTab = 'tilawah' | 'tahfidz' | 'aspek' | 'catatan';
 
@@ -42,21 +43,12 @@ const GRADING_TABS: Array<{
   { id: 'catatan', label: '4. Catatan & Target', shortLabel: '4. Catatan', icon: MessageSquareText },
 ];
 
-const TILAWAH_LEVEL_PRESETS = [
-  'WAFA 1',
-  'WAFA 2',
-  'WAFA 3',
-  'WAFA 4',
-  'WAFA 5',
-  'WAFA TAJWID',
-  'WAFA GHORIB',
-  "AL-QUR'AN",
-];
-
 export const GradingPage: React.FC = () => {
   const { db, currentUser, saveAssessment, showToast } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const isSuperadmin = currentUser?.role === 'superadmin';
+  const maxScore = db.settings.tilawahBenchmark || 95;
+  const nameMode = db.settings.nameCaseMode;
 
   const scopedGroups = useMemo(() => {
     const active = db.groups.filter((g) => g.active);
@@ -86,8 +78,15 @@ export const GradingPage: React.FC = () => {
 
   const [draft, setDraft] = useState<StudentAssessment | null>(null);
   const [highlightLow, setHighlightLow] = useState(true);
-  const [saveProgress, setSaveProgress] = useState<number | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
   const [newSurahName, setNewSurahName] = useState('');
+  const [scoreWarning, setScoreWarning] = useState<{ key: string; message: string } | null>(null);
+
+  useEffect(() => {
+    if (!scoreWarning) return;
+    const timer = window.setTimeout(() => setScoreWarning(null), 3800);
+    return () => window.clearTimeout(timer);
+  }, [scoreWarning]);
 
   const tilawahRubrics = useMemo(
     () =>
@@ -120,10 +119,14 @@ export const GradingPage: React.FC = () => {
         const found = existing.aspekScores.find((s) => s.rubricId === rub.id);
         return found || { rubricId: rub.id, score: 0, passed: false };
       });
+      const matchedLevel = TILAWAH_LEVEL_OPTIONS.find(
+        (opt) => opt.toLowerCase() === (existing.tilawahLevel || '').trim().toLowerCase()
+      );
       setDraft({
         ...existing,
         groupId: selectedStudent.groupId || existing.groupId,
         subject: existing.subject || 'BTHQ',
+        tilawahLevel: matchedLevel || existing.tilawahLevel || 'Wafa 4',
         tilawahScores: mergedTilawah,
         aspekScores: mergedAspek,
       });
@@ -139,6 +142,7 @@ export const GradingPage: React.FC = () => {
         )
       );
     }
+    setScoreWarning(null);
   }, [
     selectedStudent,
     db.assessments,
@@ -177,6 +181,29 @@ export const GradingPage: React.FC = () => {
     setSearchParams({ student: id });
   };
 
+  const validateScoreInput = (raw: string, fieldKey: string): number | null => {
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      if (scoreWarning?.key === fieldKey) setScoreWarning(null);
+      return 0;
+    }
+    const parsed = Number(trimmed);
+    if (Number.isNaN(parsed) || parsed < 0) {
+      const msg = 'Nilai tidak boleh kurang dari 0. Input ditolak.';
+      setScoreWarning({ key: fieldKey, message: msg });
+      showToast('error', msg);
+      return null;
+    }
+    if (parsed > maxScore) {
+      const msg = `Nilai tertinggi yang ditetapkan adalah ${maxScore}. Input ${parsed} ditolak.`;
+      setScoreWarning({ key: fieldKey, message: msg });
+      showToast('error', msg);
+      return null;
+    }
+    if (scoreWarning?.key === fieldKey) setScoreWarning(null);
+    return Math.round(parsed);
+  };
+
   const updateTilawahScore = (
     rubricId: string,
     patch: Partial<{ score: number; passed: boolean; customNote: string }>
@@ -187,7 +214,7 @@ export const GradingPage: React.FC = () => {
         ...prev,
         tilawahScores: prev.tilawahScores.map((item) => {
           if (item.rubricId !== rubricId) return item;
-          const nextScore = patch.score !== undefined ? clampScore(patch.score) : item.score;
+          const nextScore = patch.score !== undefined ? patch.score : item.score;
           const nextPassed =
             patch.passed !== undefined
               ? patch.passed
@@ -210,9 +237,6 @@ export const GradingPage: React.FC = () => {
           const next: TahfidzSurahEntry = {
             ...s,
             ...patch,
-            fashohah: patch.fashohah !== undefined ? clampScore(patch.fashohah) : s.fashohah,
-            tajwid: patch.tajwid !== undefined ? clampScore(patch.tajwid) : s.tajwid,
-            kelancaran: patch.kelancaran !== undefined ? clampScore(patch.kelancaran) : s.kelancaran,
           };
           if (
             patch.passed === undefined &&
@@ -230,6 +254,7 @@ export const GradingPage: React.FC = () => {
 
   const addSurah = () => {
     const label = newSurahName.trim() || `Surah ${(draft?.tahfidzSurahs.length || 0) + 1}`;
+    const defaultScore = Math.min(85, maxScore);
     setDraft((prev) => {
       if (!prev) return prev;
       return {
@@ -239,10 +264,10 @@ export const GradingPage: React.FC = () => {
           {
             id: `sur-${Date.now()}`,
             surahName: label,
-            fashohah: 85,
-            tajwid: 85,
-            kelancaran: 85,
-            passed: true,
+            fashohah: defaultScore,
+            tajwid: defaultScore,
+            kelancaran: defaultScore,
+            passed: defaultScore >= kkm,
           },
         ],
       };
@@ -270,7 +295,7 @@ export const GradingPage: React.FC = () => {
         ...prev,
         aspekScores: prev.aspekScores.map((item) => {
           if (item.rubricId !== rubricId) return item;
-          const nextScore = patch.score !== undefined ? clampScore(patch.score) : item.score;
+          const nextScore = patch.score !== undefined ? patch.score : item.score;
           const nextPassed =
             patch.passed !== undefined
               ? patch.passed
@@ -285,8 +310,8 @@ export const GradingPage: React.FC = () => {
 
   const syncBacaanAndHafalanToAspek = () => {
     if (!draft || !tilawahSummary || !tahfidzSummary) return;
-    const tilVal = Math.round(tilawahSummary.average);
-    const tahVal = Math.round(tahfidzSummary.average);
+    const tilVal = Math.min(maxScore, Math.round(tilawahSummary.average));
+    const tahVal = Math.min(maxScore, Math.round(tahfidzSummary.average));
     setDraft((prev) => {
       if (!prev) return prev;
       return {
@@ -306,18 +331,19 @@ export const GradingPage: React.FC = () => {
     showToast('success', "Nilai Bacaan & Hafalan Al-Qur'an diisi dari rata-rata Tilawah dan Tahfidz.");
   };
 
-  const handleSave = async () => {
+  const handleSave = () => {
     if (!draft) return;
-    setSaveProgress(22);
-    await new Promise((r) => setTimeout(r, 120));
-    setSaveProgress(68);
-    await saveAssessment(draft);
-    setSaveProgress(100);
-    await new Promise((r) => setTimeout(r, 260));
-    setSaveProgress(null);
+    // Optimistic instant save: UI stays immediately interactive while saving in background
+    void saveAssessment(draft);
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 1600);
   };
 
   const currentTabIdx = GRADING_TABS.findIndex((t) => t.id === activeTab);
+
+  const hasCustomLegacyLevel =
+    Boolean(draft?.tilawahLevel) &&
+    !TILAWAH_LEVEL_OPTIONS.includes(draft?.tilawahLevel as (typeof TILAWAH_LEVEL_OPTIONS)[number]);
 
   if (!draft || activeStudents.length === 0) {
     return (
@@ -348,8 +374,9 @@ export const GradingPage: React.FC = () => {
             Input Penilaian BTHQ
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-sky-200/80">
-            Mapel <strong>BTHQ</strong> · Skala 0–100 · KKM{' '}
-            <span className="font-score font-semibold">{kkm}</span>
+            Mapel <strong>BTHQ</strong> · Nilai Maksimal{' '}
+            <span className="font-score font-semibold">{maxScore}</span> · KKM{' '}
+            <span className="font-score font-semibold">{kkm}</span> · Rata-rata langsung tanpa bobot
           </p>
         </div>
 
@@ -369,33 +396,27 @@ export const GradingPage: React.FC = () => {
           </Link>
           <button
             type="button"
-            onClick={() => void handleSave()}
-            disabled={saveProgress !== null}
-            className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-4 text-xs font-bold text-white cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            onClick={handleSave}
+            className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-4 text-xs font-bold text-white cursor-pointer whitespace-nowrap"
           >
-            <Save className="h-4 w-4" />
-            <span>{saveProgress !== null ? 'Menyimpan…' : 'Simpan Nilai'}</span>
+            {justSaved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+            <span>{justSaved ? 'Tersimpan' : 'Simpan Nilai'}</span>
           </button>
         </div>
       </div>
 
-      {saveProgress !== null && (
-        <div className="prism-glass rounded-2xl p-4">
-          <StripedProgressBar
-            progress={saveProgress}
-            label="Menyimpan nilai siswa…"
-            sublabel="Menghitung rata-rata Tilawah, Tahfidz, dan Aspek Pembelajaran Al-Qur'an"
-          />
+      {/* Inline Score Rejection Warning */}
+      {scoreWarning && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-300 dark:border-rose-700/70 bg-rose-50/95 dark:bg-rose-950/60 px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-rose-800 dark:text-rose-200"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+          <span>{scoreWarning.message}</span>
         </div>
       )}
 
-      {/* Strictly Aligned Hierarchy Selector (Uniform height h-11, datalist outside cell) */}
-      <datalist id="tilawah-level-list">
-        {TILAWAH_LEVEL_PRESETS.map((lvl) => (
-          <option key={lvl} value={lvl} />
-        ))}
-      </datalist>
-
+      {/* Strictly Aligned Hierarchy Selector (Uniform height h-11) */}
       <section className="prism-glass rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
         <div className="lg:col-span-3 min-w-0">
           <label
@@ -434,7 +455,7 @@ export const GradingPage: React.FC = () => {
           >
             {activeStudents.map((st) => (
               <option key={st.id} value={st.id}>
-                {st.name} — {st.halaqah} ({st.nis})
+                {formatPersonName(st.name, nameMode)} — {st.halaqah} ({st.nis})
               </option>
             ))}
           </select>
@@ -445,16 +466,23 @@ export const GradingPage: React.FC = () => {
             htmlFor="grading-tilawah-level"
             className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
           >
-            3. Jenjang Bacaan
+            3. Level Bacaan
           </label>
-          <input
+          <select
             id="grading-tilawah-level"
-            list="tilawah-level-list"
             value={draft.tilawahLevel}
-            onChange={(e) => setDraft({ ...draft, tilawahLevel: e.target.value.toUpperCase() })}
-            placeholder="WAFA 4"
+            onChange={(e) => setDraft({ ...draft, tilawahLevel: e.target.value })}
             className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
-          />
+          >
+            {hasCustomLegacyLevel && (
+              <option value={draft.tilawahLevel}>{draft.tilawahLevel}</option>
+            )}
+            {TILAWAH_LEVEL_OPTIONS.map((lvl) => (
+              <option key={lvl} value={lvl}>
+                {lvl}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="sm:col-span-2 lg:col-span-3 min-w-0">
@@ -514,10 +542,10 @@ export const GradingPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-                1. Tilawah / Mengaji ({draft.tilawahLevel || 'WAFA'})
+                1. Tilawah / Mengaji ({draft.tilawahLevel || 'Wafa 4'})
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Isi nilai Fashohah, Tajwid, dan Kelancaran pada skala 0 sampai 100.
+                Isi nilai Fashohah, Tajwid, dan Kelancaran (maksimal {maxScore}). Nilai akhir diambil dari rata-rata langsung.
               </p>
             </div>
             <span className="font-score text-sm font-bold text-sky-700 dark:text-cyan-300">
@@ -530,7 +558,7 @@ export const GradingPage: React.FC = () => {
               <thead>
                 <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
                   <th className="py-2.5 pr-4">Aspek Tilawah</th>
-                  <th className="py-2.5 px-3 w-28">Nilai (0–100)</th>
+                  <th className="py-2.5 px-3 w-32">Nilai (0–{maxScore})</th>
                   <th className="py-2.5 px-3 text-center w-20">Huruf</th>
                   <th className="py-2.5 px-3 w-20">Tuntas</th>
                   <th className="py-2.5 pl-3">Keterangan</th>
@@ -543,6 +571,8 @@ export const GradingPage: React.FC = () => {
                     score: 0,
                     passed: false,
                   };
+                  const fieldKey = `til-${rub.id}`;
+                  const isInvalid = scoreWarning?.key === fieldKey;
                   const pred = getPredicate(entry.score, db.predicateRules);
                   const isLow = highlightLow && entry.score > 0 && entry.score < kkm;
                   return (
@@ -562,15 +592,18 @@ export const GradingPage: React.FC = () => {
                         <input
                           type="number"
                           min={0}
-                          max={100}
+                          max={maxScore}
                           value={entry.score}
-                          onChange={(e) =>
-                            updateTilawahScore(rub.id, { score: clampScore(e.target.value) })
-                          }
+                          onChange={(e) => {
+                            const valid = validateScoreInput(e.target.value, fieldKey);
+                            if (valid !== null) updateTilawahScore(rub.id, { score: valid });
+                          }}
                           className={`font-score w-24 h-10 rounded-lg border px-2.5 text-sm font-bold text-right ${
-                            isLow
-                              ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200'
-                              : 'border-sky-200/90 dark:border-cyan-800/60 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
+                            isInvalid
+                              ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200'
+                              : isLow
+                                ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200'
+                                : 'border-sky-200/90 dark:border-cyan-800/60 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
                           }`}
                         />
                       </td>
@@ -612,7 +645,7 @@ export const GradingPage: React.FC = () => {
                 2. Tahfidz / Hafalan Surah
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Tambahkan nama surah (huruf Arab atau Latin) beserta nilai Fashohah, Tajwid, dan Kelancaran.
+                Tambahkan nama surah beserta nilai Fashohah, Tajwid, dan Kelancaran (maksimal {maxScore}).
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -669,6 +702,9 @@ export const GradingPage: React.FC = () => {
                     const avg = Math.round(calculateSurahScore(sur));
                     const pred = getPredicate(avg, db.predicateRules);
                     const isLow = highlightLow && avg > 0 && avg < kkm;
+                    const fashKey = `sur-${sur.id}-fash`;
+                    const tajKey = `sur-${sur.id}-taj`;
+                    const kelKey = `sur-${sur.id}-kel`;
                     return (
                       <tr
                         key={sur.id}
@@ -686,32 +722,51 @@ export const GradingPage: React.FC = () => {
                           <input
                             type="number"
                             min={0}
-                            max={100}
+                            max={maxScore}
                             value={sur.fashohah}
-                            onChange={(e) => updateSurah(sur.id, { fashohah: Number(e.target.value) })}
-                            className="font-score w-20 h-10 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 text-right text-sm font-semibold text-slate-900 dark:text-sky-50"
+                            onChange={(e) => {
+                              const valid = validateScoreInput(e.target.value, fashKey);
+                              if (valid !== null) updateSurah(sur.id, { fashohah: valid });
+                            }}
+                            className={`font-score w-20 h-10 rounded-lg border px-2 text-right text-sm font-semibold ${
+                              scoreWarning?.key === fashKey
+                                ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200'
+                                : 'border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
+                            }`}
                           />
                         </td>
                         <td className="py-3 px-2">
                           <input
                             type="number"
                             min={0}
-                            max={100}
+                            max={maxScore}
                             value={sur.tajwid}
-                            onChange={(e) => updateSurah(sur.id, { tajwid: Number(e.target.value) })}
-                            className="font-score w-20 h-10 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 text-right text-sm font-semibold text-slate-900 dark:text-sky-50"
+                            onChange={(e) => {
+                              const valid = validateScoreInput(e.target.value, tajKey);
+                              if (valid !== null) updateSurah(sur.id, { tajwid: valid });
+                            }}
+                            className={`font-score w-20 h-10 rounded-lg border px-2 text-right text-sm font-semibold ${
+                              scoreWarning?.key === tajKey
+                                ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200'
+                                : 'border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
+                            }`}
                           />
                         </td>
                         <td className="py-3 px-2">
                           <input
                             type="number"
                             min={0}
-                            max={100}
+                            max={maxScore}
                             value={sur.kelancaran}
-                            onChange={(e) =>
-                              updateSurah(sur.id, { kelancaran: Number(e.target.value) })
-                            }
-                            className="font-score w-20 h-10 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 text-right text-sm font-semibold text-slate-900 dark:text-sky-50"
+                            onChange={(e) => {
+                              const valid = validateScoreInput(e.target.value, kelKey);
+                              if (valid !== null) updateSurah(sur.id, { kelancaran: valid });
+                            }}
+                            className={`font-score w-20 h-10 rounded-lg border px-2 text-right text-sm font-semibold ${
+                              scoreWarning?.key === kelKey
+                                ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200'
+                                : 'border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
+                            }`}
                           />
                         </td>
                         <td className="py-3 px-3 text-right font-score font-bold text-slate-900 dark:text-sky-50">
@@ -773,7 +828,7 @@ export const GradingPage: React.FC = () => {
                 3. Aspek Pembelajaran Al-Qur&apos;an
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Item yang belum diambil siswa (seperti Wafa Ghorib/Tajwid) bisa dinonaktifkan agar tidak masuk rata-rata.
+                Nilai maksimal {maxScore}. Item yang belum diambil siswa (seperti Wafa Gharib/Tajwid) bisa dinonaktifkan agar tidak masuk rata-rata.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -798,7 +853,7 @@ export const GradingPage: React.FC = () => {
                 <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
                   <th className="py-2.5 pr-4">Item Penilaian</th>
                   <th className="py-2.5 px-3 w-24">Dinilai</th>
-                  <th className="py-2.5 px-3 w-28">Nilai (0–100)</th>
+                  <th className="py-2.5 px-3 w-32">Nilai (0–{maxScore})</th>
                   <th className="py-2.5 px-3 text-center w-16">Huruf</th>
                   <th className="py-2.5 pl-3">Keterangan Rapor</th>
                 </tr>
@@ -811,6 +866,8 @@ export const GradingPage: React.FC = () => {
                     passed: false,
                     notApplicable: false,
                   };
+                  const fieldKey = `asp-${rub.id}`;
+                  const isInvalid = scoreWarning?.key === fieldKey;
                   const isNA = Boolean(entry.notApplicable);
                   const pred = getPredicate(entry.score, db.predicateRules);
                   const isLow = !isNA && highlightLow && entry.score > 0 && entry.score < kkm;
@@ -850,15 +907,18 @@ export const GradingPage: React.FC = () => {
                           <input
                             type="number"
                             min={0}
-                            max={100}
+                            max={maxScore}
                             value={entry.score}
-                            onChange={(e) =>
-                              updateAspekScore(rub.id, { score: clampScore(e.target.value) })
-                            }
+                            onChange={(e) => {
+                              const valid = validateScoreInput(e.target.value, fieldKey);
+                              if (valid !== null) updateAspekScore(rub.id, { score: valid });
+                            }}
                             className={`font-score w-24 h-10 rounded-lg border px-2.5 text-sm font-bold text-right ${
-                              isLow
-                                ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200'
-                                : 'border-sky-200/90 dark:border-cyan-800/60 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
+                              isInvalid
+                                ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200'
+                                : isLow
+                                  ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200'
+                                  : 'border-sky-200/90 dark:border-cyan-800/60 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
                             }`}
                           />
                         )}
@@ -1003,12 +1063,11 @@ export const GradingPage: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => void handleSave()}
-          disabled={saveProgress !== null}
-          className="prism-cta inline-flex items-center gap-2 h-11 rounded-xl px-6 text-xs sm:text-sm font-bold text-white cursor-pointer disabled:opacity-60"
+          onClick={handleSave}
+          className="prism-cta inline-flex items-center gap-2 h-11 rounded-xl px-6 text-xs sm:text-sm font-bold text-white cursor-pointer"
         >
-          <Save className="h-4 w-4" />
-          <span>{saveProgress !== null ? 'Menyimpan…' : 'Simpan Nilai Siswa'}</span>
+          {justSaved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+          <span>{justSaved ? 'Nilai Tersimpan' : 'Simpan Nilai Siswa'}</span>
         </button>
       </div>
     </div>

@@ -106,36 +106,48 @@ export function formatPersonName(raw: string, mode: NameCaseMode): string {
 }
 
 /**
- * Clamp and validate numeric score between 0 and 100.
+ * Clamp and validate numeric score between 0 and maxScore (default 100).
  */
-export function clampScore(value: number | string): number {
+export function clampScore(value: number | string, maxScore = 100): number {
   const num = typeof value === 'number' ? value : Number(String(value).replace(/[^\d.]/g, ''));
   if (!Number.isFinite(num)) return 0;
-  return Math.max(0, Math.min(100, Math.round(num)));
+  return Math.max(0, Math.min(maxScore, Math.round(num)));
+}
+
+/**
+ * Detect whether a string contains Arabic characters (for proper RTL font rendering on Rapor).
+ */
+export function hasArabicChars(text?: string): boolean {
+  return Boolean(text && /[\u0600-\u06FF]/.test(text));
 }
 
 /**
  * Resolve predicate letter, label, and description from dynamic Superadmin rules.
  */
 export function getPredicate(score: number, rules: PredicateRule[]): PredicateRule {
-  const clamped = clampScore(score);
+  const rounded = Math.max(0, Math.round(Number.isFinite(score) ? score : 0));
   const sorted = [...rules].sort((a, b) => b.minScore - a.minScore);
-  const matched = sorted.find((r) => clamped >= r.minScore && clamped <= r.maxScore);
+  const matched = sorted.find((r) => rounded >= r.minScore && rounded <= r.maxScore);
   if (matched) return matched;
+  if (sorted.length > 0 && rounded > sorted[0].maxScore) {
+    return sorted[0];
+  }
   return (
     sorted[sorted.length - 1] ?? {
       id: 'fallback',
       letter: 'D',
       minScore: 0,
       maxScore: 69,
-      label: 'Perlu Bimbingan',
-      description: 'Perlu pendampingan intensif.',
+      label: 'Belum Tuntas',
+      arabicLabel: 'Belum Tuntas',
+      description: 'Memerlukan pendampingan intensif.',
     }
   );
 }
 
 /**
- * Calculate weighted average for Tilawah scores based on active rubric items.
+ * Calculate pure arithmetic average (tanpa bobot) for Tilawah scores across active items
+ * (Fashohah, Tajwid, Kelancaran).
  */
 export function calculateTilawahSummary(
   scores: TilawahScoreEntry[],
@@ -150,30 +162,29 @@ export function calculateTilawahSummary(
     return { average: 0, totalWeight: 0, predicate: getPredicate(0, rules) };
   }
 
-  let weightedSum = 0;
-  let totalWeight = 0;
-
+  let sum = 0;
   for (const item of activeItems) {
     const entry = scores.find((s) => s.rubricId === item.id);
-    const score = clampScore(entry?.score ?? 0);
-    const weight = item.weight > 0 ? item.weight : 1;
-    weightedSum += score * weight;
-    totalWeight += weight;
+    const score = Math.max(0, Math.round(Number(entry?.score ?? 0) || 0));
+    sum += score;
   }
 
-  const average = totalWeight > 0 ? Math.round((weightedSum / totalWeight) * 10) / 10 : 0;
+  const average = Math.round((sum / activeItems.length) * 10) / 10;
   return {
     average,
-    totalWeight,
+    totalWeight: activeItems.length,
     predicate: getPredicate(Math.round(average), rules),
   };
 }
 
 /**
- * Calculate single surah score (average of Fashohah, Tajwid, Kelancaran/Itqan).
+ * Calculate single surah score (pure arithmetic average of Fashohah, Tajwid, Kelancaran).
  */
 export function calculateSurahScore(surah: TahfidzSurahEntry): number {
-  const avg = (clampScore(surah.fashohah) + clampScore(surah.tajwid) + clampScore(surah.kelancaran)) / 3;
+  const f = Math.max(0, Math.round(Number(surah.fashohah) || 0));
+  const t = Math.max(0, Math.round(Number(surah.tajwid) || 0));
+  const k = Math.max(0, Math.round(Number(surah.kelancaran) || 0));
+  const avg = (f + t + k) / 3;
   return Math.round(avg * 10) / 10;
 }
 
@@ -196,7 +207,7 @@ export function calculateTahfidzSummary(surahs: TahfidzSurahEntry[], rules: Pred
 }
 
 /**
- * Calculate Aspek Pembelajaran Al-Qur'an summary (sum, average, weighted average).
+ * Calculate Aspek Pembelajaran Al-Qur'an summary (sum & pure arithmetic average).
  */
 export function calculateAspekSummary(
   scores: AspekScoreEntry[],
@@ -217,7 +228,7 @@ export function calculateAspekSummary(
   for (const item of activeItems) {
     const entry = scores.find((s) => s.rubricId === item.id);
     if (entry?.notApplicable) continue;
-    const val = clampScore(entry?.score ?? 0);
+    const val = Math.max(0, Math.round(Number(entry?.score ?? 0) || 0));
     total += val;
     filledCount += 1;
   }

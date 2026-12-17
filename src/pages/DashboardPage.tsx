@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -9,29 +9,20 @@ import {
   Search,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { calculateOverallAssessment } from '../utils/formatters';
-import { DotsElasticLoader } from '../components/ui/Loaders';
+import { calculateOverallAssessment, formatPersonName } from '../utils/formatters';
 
 type StatusFilter = 'all' | 'tuntas' | 'bimbingan' | 'belum';
 
 export const DashboardPage: React.FC = () => {
   const { db, currentUser } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [isSearching, setIsSearching] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [groupFilter, setGroupFilter] = useState<string>('all');
 
-  useEffect(() => {
-    setIsSearching(true);
-    const timer = window.setTimeout(() => {
-      setDebouncedQuery(searchQuery.trim().toLowerCase());
-      setIsSearching(false);
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [searchQuery]);
-
   const isSuperadmin = currentUser?.role === 'superadmin';
+  const nameMode = db.settings.nameCaseMode;
+  const maxScore = db.settings.tilawahBenchmark || 95;
+  const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const scopedGroups = useMemo(() => {
     const active = db.groups.filter((g) => g.active);
@@ -88,15 +79,15 @@ export const DashboardPage: React.FC = () => {
       if (statusFilter === 'tuntas' && !r.isTuntas) return false;
       if (statusFilter === 'bimbingan' && (!r.isGraded || r.isTuntas)) return false;
       if (statusFilter === 'belum' && r.isGraded) return false;
-      if (!debouncedQuery) return true;
+      if (!normalizedQuery) return true;
       return (
-        r.student.name.toLowerCase().includes(debouncedQuery) ||
-        r.student.nis.toLowerCase().includes(debouncedQuery) ||
-        r.student.className.toLowerCase().includes(debouncedQuery) ||
-        r.student.halaqah.toLowerCase().includes(debouncedQuery)
+        r.student.name.toLowerCase().includes(normalizedQuery) ||
+        r.student.nis.toLowerCase().includes(normalizedQuery) ||
+        r.student.className.toLowerCase().includes(normalizedQuery) ||
+        r.student.halaqah.toLowerCase().includes(normalizedQuery)
       );
     });
-  }, [rows, statusFilter, debouncedQuery]);
+  }, [rows, statusFilter, normalizedQuery]);
 
   return (
     <div className="space-y-5">
@@ -107,7 +98,9 @@ export const DashboardPage: React.FC = () => {
             Ringkasan Penilaian BTHQ
           </h1>
           <p className="text-sm text-slate-600 dark:text-sky-200/80">
-            {!isSuperadmin && currentUser?.name ? `Pengajar: ${currentUser.name} · ` : ''}
+            {!isSuperadmin && currentUser?.name
+              ? `Pengajar: ${formatPersonName(currentUser.name, nameMode)} · `
+              : ''}
             {db.settings.schoolName} · Semester {db.settings.semester} {db.settings.academicYear} · KKM{' '}
             <span className="font-score font-semibold">{db.settings.kkm}</span>
           </p>
@@ -158,7 +151,7 @@ export const DashboardPage: React.FC = () => {
           <p className="font-score text-2xl sm:text-3xl font-bold text-teal-700 dark:text-teal-300">
             {kpi.avg.toFixed(1)}
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Skala 0 – 100</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">Skala 0 – {maxScore}</p>
         </div>
 
         <div className="prism-glass rounded-2xl p-4 sm:p-5 space-y-1.5">
@@ -231,11 +224,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
 
-        {isSearching ? (
-          <div className="py-10 flex justify-center">
-            <DotsElasticLoader label="Mencari data siswa…" />
-          </div>
-        ) : filteredRows.length === 0 ? (
+        {filteredRows.length === 0 ? (
           <div className="py-12 text-center space-y-3">
             <p className="text-base font-bold text-slate-800 dark:text-sky-50">
               Belum ada data siswa.
@@ -257,7 +246,7 @@ export const DashboardPage: React.FC = () => {
               <thead>
                 <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
                   <th className="py-3 pr-4">Siswa</th>
-                  <th className="py-3 px-3">Jenjang</th>
+                  <th className="py-3 px-3">Level Bacaan</th>
                   <th className="py-3 px-3 text-right">Tilawah</th>
                   <th className="py-3 px-3 text-right">Tahfidz</th>
                   <th className="py-3 px-3 text-right">Aspek</th>
@@ -274,7 +263,7 @@ export const DashboardPage: React.FC = () => {
                   >
                     <td className="py-3.5 pr-4">
                       <p className="font-semibold text-slate-900 dark:text-sky-50">
-                        {student.name}
+                        {formatPersonName(student.name, nameMode)}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         <span className="font-score">{student.nis}</span> · Kelas {student.className} ·{' '}

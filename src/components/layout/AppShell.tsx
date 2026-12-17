@@ -18,7 +18,8 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { LiquidMorphToggle } from '../ui/Toggles';
+import { formatPersonName } from '../../utils/formatters';
+import { LiquidMorphToggle, OnOffLabelToggle } from '../ui/Toggles';
 import { OfflineBanner, PWAInstallButton } from '../ui/PWAControls';
 
 interface NavItem {
@@ -59,6 +60,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     currentUser,
     isDark,
     setIsDark,
+    setNameCaseMode,
     isConnectedRemote,
     refreshFromRemote,
     toast,
@@ -167,6 +169,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <div className="space-y-3 border-t border-sky-200/60 dark:border-cyan-900/50 pt-3.5">
         <div className="flex items-center justify-between gap-2 px-1">
           <span className="text-xs font-medium text-slate-600 dark:text-sky-200">
+            {db.settings.nameCaseMode === 'CAPS' ? 'Nama: CAPS' : 'Nama: Proper'}
+          </span>
+          <OnOffLabelToggle
+            checked={db.settings.nameCaseMode === 'CAPS'}
+            onChange={(isCaps) => setNameCaseMode(isCaps ? 'CAPS' : 'PROPER')}
+            onText="CAPS"
+            offText="Prop"
+            ariaLabel="Ubah semua nama menjadi huruf kapital atau proper"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="text-xs font-medium text-slate-600 dark:text-sky-200">
             {isDark ? 'Tampilan Gelap' : 'Tampilan Terang'}
           </span>
           <LiquidMorphToggle
@@ -182,7 +197,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div className="flex items-center justify-between gap-2 rounded-xl bg-sky-50/80 dark:bg-slate-900/70 border border-sky-200/60 dark:border-cyan-900/50 px-3 py-2.5">
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-900 dark:text-sky-50 truncate">
-              {currentUser?.name}
+              {currentUser?.name
+                ? formatPersonName(currentUser.name, db.settings.nameCaseMode)
+                : ''}
             </p>
             <p className="text-[11px] text-slate-500 dark:text-sky-300/80 truncate">
               {currentUser?.role === 'superadmin'

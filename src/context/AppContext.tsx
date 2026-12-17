@@ -16,6 +16,7 @@ import {
 import {
   applyRuntimeBranding,
   calculateOverallAssessment,
+  formatPersonName,
   normalizePhoneKey,
   sanitizePhoneDigits,
 } from '../utils/formatters';
@@ -171,7 +172,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Tetap tampilkan data tersimpan bila jaringan sementara terputus
       } finally {
         if (active) {
-          window.setTimeout(() => setIsBooting(false), 260);
+          setIsBooting(false);
         }
       }
     };
@@ -185,7 +186,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (customUrl?: string) => {
       const targetUrl = (customUrl || '').trim() || effectiveGasUrl;
       if (!targetUrl) {
-        showToast('info', 'Alamat Web App belum diisi pada Pengaturan.');
+        showToast('info', 'Layanan penyimpanan sekolah belum terhubung.');
         return;
       }
       if (customUrl && customUrl.trim() !== db.settings.gasWebAppUrlOverride) {
@@ -198,7 +199,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const res = await gasApi.fetchBootstrap(targetUrl);
         if (res.ok && res.data) {
           applyRemoteSnapshot(res.data);
-          showToast('success', 'Data terbaru dari Google Sheets berhasil dimuat.');
+          showToast('success', 'Data terbaru berhasil dimuat.');
         } else {
           showToast('error', res.message || 'Gagal memuat data terbaru.');
         }
@@ -369,8 +370,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setNameCaseMode = useCallback((mode: NameCaseMode) => {
     setDb((prev) => ({
       ...prev,
+      teachers: prev.teachers.map((t) => ({ ...t, name: formatPersonName(t.name, mode) })),
+      students: prev.students.map((s) => ({ ...s, name: formatPersonName(s.name, mode) })),
       settings: { ...prev.settings, nameCaseMode: mode },
     }));
+    setCurrentUser((prev) => {
+      if (!prev) return prev;
+      const updated = { ...prev, name: formatPersonName(prev.name, mode) };
+      localStorage.setItem(SESSION_KEY, JSON.stringify(updated));
+      return updated;
+    });
   }, []);
 
   const upsertTeacher = useCallback(

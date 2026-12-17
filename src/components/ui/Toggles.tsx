@@ -183,3 +183,55 @@ export const CheckCrossToggle: React.FC<CheckCrossToggleProps> = ({
     </button>
   );
 };
+
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+}
+
+interface SegmentedRadioProps<T extends string> {
+  value: T;
+  onChange: (value: T) => void;
+  options: Array<SegmentedOption<T>>;
+  ariaLabel: string;
+  className?: string;
+}
+
+/** 5. One-Click Segmented Radio (replaces dropdowns for 2–3 choices) */
+export function SegmentedRadio<T extends string>({
+  value,
+  onChange,
+  options,
+  ariaLabel,
+  className = '',
+}: SegmentedRadioProps<T>) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label={ariaLabel}
+      className={`prism-control inline-grid w-full items-center gap-1 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/80 dark:bg-slate-950/75 p-1 ${
+        options.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+      } ${className}`}
+    >
+      {options.map((opt) => {
+        const selected = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            onClick={() => onChange(opt.value)}
+            className={`h-full rounded-lg px-2.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
+              selected
+                ? 'prism-cta text-white shadow-xs'
+                : 'text-slate-600 dark:text-sky-200/75 hover:bg-white/70 dark:hover:bg-sky-900/40'
+            }`}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

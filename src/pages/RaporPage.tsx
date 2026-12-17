@@ -18,7 +18,9 @@ import {
   calculateSurahScore,
   calculateTahfidzSummary,
   calculateTilawahSummary,
+  formatPersonName,
   getPredicate,
+  hasArabicChars,
 } from '../utils/formatters';
 import { DotsElasticLoader, StripedProgressBar } from '../components/ui/Loaders';
 import { OnOffLabelToggle } from '../components/ui/Toggles';
@@ -43,6 +45,7 @@ export const RaporPage: React.FC = () => {
   const raporRef = useRef<HTMLDivElement | null>(null);
 
   const isSuperadmin = currentUser?.role === 'superadmin';
+  const nameMode = db.settings.nameCaseMode;
 
   const scopedGroups = useMemo(() => {
     const active = db.groups.filter((g) => g.active);
@@ -363,7 +366,7 @@ export const RaporPage: React.FC = () => {
               >
                 {activeStudents.map((st) => (
                   <option key={st.id} value={st.id}>
-                    {st.name} — Kelas {st.className}
+                    {formatPersonName(st.name, nameMode)} — Kelas {st.className}
                   </option>
                 ))}
               </select>
@@ -450,7 +453,7 @@ export const RaporPage: React.FC = () => {
                     TTD Pengajar Al-Qur&apos;an (Opsional)
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {teacher?.name || assessment?.updatedBy || 'Pengajar BTHQ'}
+                    {formatPersonName(teacher?.name || assessment?.updatedBy || 'Pengajar BTHQ', nameMode)}
                   </p>
                 </div>
                 <OnOffLabelToggle
@@ -534,7 +537,7 @@ export const RaporPage: React.FC = () => {
       {!assessment ? (
         <div className="prism-glass rounded-2xl p-8 sm:p-10 text-center space-y-3">
           <p className="text-base font-bold text-slate-900 dark:text-sky-50">
-            Nilai BTHQ untuk {student.name} belum diisi.
+            Nilai BTHQ untuk {formatPersonName(student.name, nameMode)} belum diisi.
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Silakan lengkapi nilai Tilawah, Tahfidz, dan Aspek Pembelajaran terlebih dahulu.
@@ -591,7 +594,7 @@ export const RaporPage: React.FC = () => {
                   <tr>
                     <td className="w-24 py-0.5">NAMA</td>
                     <td className="w-3 py-0.5">:</td>
-                    <td className="py-0.5 uppercase">{student.name}</td>
+                    <td className="py-0.5">{formatPersonName(student.name, nameMode)}</td>
                   </tr>
                   <tr>
                     <td className="py-0.5">KELAS</td>
@@ -668,8 +671,22 @@ export const RaporPage: React.FC = () => {
                     <td className="border border-black py-1 font-bold">
                       {tilawahSummary?.predicate.letter}
                     </td>
-                    <td className="border border-black px-2 py-1 font-arabic text-[13px] font-bold">
-                      {tilawahSummary?.predicate.arabicLabel || tilawahSummary?.predicate.label}
+                    <td className="border border-black px-2 py-1">
+                      {(() => {
+                        const ket =
+                          tilawahSummary?.predicate.arabicLabel || tilawahSummary?.predicate.label || '';
+                        return (
+                          <span
+                            className={
+                              hasArabicChars(ket)
+                                ? 'font-arabic text-[13px] font-bold'
+                                : 'text-[11px] font-bold'
+                            }
+                          >
+                            {ket}
+                          </span>
+                        );
+                      })()}
                     </td>
                   </tr>
                 </tbody>
@@ -747,8 +764,21 @@ export const RaporPage: React.FC = () => {
                           <td className="border border-black py-1 font-score">{sur.kelancaran}</td>
                           <td className="border border-black py-1 font-score font-bold">{avg}</td>
                           <td className="border border-black py-1 font-bold">{pred.letter}</td>
-                          <td className="border border-black px-2 py-1 font-arabic text-[13px] font-bold">
-                            {sur.customNote?.trim() || pred.arabicLabel || pred.label}
+                          <td className="border border-black px-2 py-1">
+                            {(() => {
+                              const ket = sur.customNote?.trim() || pred.arabicLabel || pred.label;
+                              return (
+                                <span
+                                  className={
+                                    hasArabicChars(ket)
+                                      ? 'font-arabic text-[13px] font-bold'
+                                      : 'text-[11px] font-bold'
+                                  }
+                                >
+                                  {ket}
+                                </span>
+                              );
+                            })()}
                           </td>
                         </tr>
                       );
@@ -764,8 +794,22 @@ export const RaporPage: React.FC = () => {
                     <td className="border border-black py-1">
                       {tahfidzSummary?.predicate.letter}
                     </td>
-                    <td className="border border-black px-2 py-1 font-arabic text-[13px]">
-                      {tahfidzSummary?.predicate.arabicLabel || tahfidzSummary?.predicate.label}
+                    <td className="border border-black px-2 py-1">
+                      {(() => {
+                        const ket =
+                          tahfidzSummary?.predicate.arabicLabel || tahfidzSummary?.predicate.label || '';
+                        return (
+                          <span
+                            className={
+                              hasArabicChars(ket)
+                                ? 'font-arabic text-[13px]'
+                                : 'text-[11px]'
+                            }
+                          >
+                            {ket}
+                          </span>
+                        );
+                      })()}
                     </td>
                   </tr>
                 </tbody>
@@ -834,9 +878,20 @@ export const RaporPage: React.FC = () => {
                               {entry?.customNote?.trim() || rub.defaultNote || '—'}
                             </span>
                           ) : (
-                            <span className="font-arabic text-[13px] font-bold">
-                              {entry?.customNote?.trim() || pred.arabicLabel || pred.label}
-                            </span>
+                            (() => {
+                              const ket = entry?.customNote?.trim() || pred.arabicLabel || pred.label;
+                              return (
+                                <span
+                                  className={
+                                    hasArabicChars(ket)
+                                      ? 'font-arabic text-[13px] font-bold'
+                                      : 'text-[11px] font-bold'
+                                  }
+                                >
+                                  {ket}
+                                </span>
+                              );
+                            })()
                           )}
                         </td>
                       </tr>
@@ -862,8 +917,22 @@ export const RaporPage: React.FC = () => {
                     <td className="border border-black py-1">
                       {aspekSummary?.predicate.letter}
                     </td>
-                    <td className="border border-black px-2 py-1 font-arabic text-[13px]">
-                      {aspekSummary?.predicate.arabicLabel || aspekSummary?.predicate.label}
+                    <td className="border border-black px-2 py-1">
+                      {(() => {
+                        const ket =
+                          aspekSummary?.predicate.arabicLabel || aspekSummary?.predicate.label || '';
+                        return (
+                          <span
+                            className={
+                              hasArabicChars(ket)
+                                ? 'font-arabic text-[13px]'
+                                : 'text-[11px]'
+                            }
+                          >
+                            {ket}
+                          </span>
+                        );
+                      })()}
                     </td>
                   </tr>
                 </tbody>
@@ -964,7 +1033,9 @@ export const RaporPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <p className="font-bold underline">{teacher?.name || assessment.updatedBy}</p>
+                  <p className="font-bold underline">
+                    {formatPersonName(teacher?.name || assessment.updatedBy, nameMode)}
+                  </p>
                 </div>
               </div>
 

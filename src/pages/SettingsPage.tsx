@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Building2,
+  Check,
   CloudUpload,
   Code2,
   Copy,
@@ -21,7 +22,7 @@ import { useApp } from '../context/AppContext';
 import { getGlobalGasUrl } from '../services/gasApi';
 import { DriveFolderConfig, SchoolSettings } from '../types/bthq';
 import { clampScore } from '../utils/formatters';
-import { OnOffLabelToggle } from '../components/ui/Toggles';
+import { OnOffLabelToggle, SegmentedRadio } from '../components/ui/Toggles';
 import { StripedProgressBar } from '../components/ui/Loaders';
 import { TeacherManagerPanel } from '../components/teachers/TeacherManagerPanel';
 
@@ -65,6 +66,7 @@ export const SettingsPage: React.FC = () => {
   const [form, setForm] = useState<SchoolSettings>(() => ({ ...db.settings }));
   const [progress, setProgress] = useState<{ pct: number; label: string } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
 
   useEffect(() => {
     setForm((prev) => ({
@@ -109,22 +111,22 @@ export const SettingsPage: React.FC = () => {
     e.target.value = '';
   };
 
-  const handleSave = async () => {
+  const handleSave = () => {
     if (!form.schoolName.trim()) {
       showToast('error', 'Nama sekolah tidak boleh kosong.');
       setActiveTab('identity');
       return;
     }
-    setProgress({ pct: 25, label: 'Menyimpan identitas & konfigurasi sekolah…' });
-    await new Promise((r) => setTimeout(r, 140));
-    setProgress({ pct: 70, label: 'Menerapkan pengaturan & menyimpan ke Spreadsheet…' });
-    await saveSchoolSettings({
+    const safeMax = Math.max(50, Math.min(100, Math.round(form.tilawahBenchmark) || 95));
+    const safeKkm = Math.min(safeMax, clampScore(form.kkm, safeMax));
+    void saveSchoolSettings({
       ...form,
+      tilawahBenchmark: safeMax,
+      kkm: safeKkm,
       rootDriveFolderId: extractDriveId(form.rootDriveFolderId),
     });
-    setProgress({ pct: 100, label: 'Pengaturan tersimpan' });
-    await new Promise((r) => setTimeout(r, 260));
-    setProgress(null);
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 1600);
   };
 
   const addDriveFolder = () => {
@@ -250,12 +252,11 @@ export const SettingsPage: React.FC = () => {
         {showSaveSchoolBtn && (
           <button
             type="button"
-            onClick={() => void handleSave()}
-            disabled={progress !== null}
-            className="prism-cta inline-flex items-center justify-center gap-2 h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            onClick={handleSave}
+            className="prism-cta inline-flex items-center justify-center gap-2 h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer whitespace-nowrap"
           >
-            <Save className="h-4 w-4" />
-            <span>{progress !== null ? 'Memproses…' : 'Simpan Pengaturan'}</span>
+            {justSaved ? <Check className="h-4 w-4" /> : <Save className="h-4 w-4" />}
+            <span>{justSaved ? 'Tersimpan' : 'Simpan Pengaturan'}</span>
           </button>
         )}
       </div>
@@ -378,16 +379,15 @@ export const SettingsPage: React.FC = () => {
                 <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
                   Semester
                 </label>
-                <select
+                <SegmentedRadio<'Ganjil' | 'Genap'>
                   value={form.semester}
-                  onChange={(e) =>
-                    setForm({ ...form, semester: e.target.value as 'Ganjil' | 'Genap' })
-                  }
-                  className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50"
-                >
-                  <option value="Ganjil">Ganjil</option>
-                  <option value="Genap">Genap</option>
-                </select>
+                  onChange={(val) => setForm({ ...form, semester: val })}
+                  ariaLabel="Pilih Semester"
+                  options={[
+                    { value: 'Ganjil', label: 'Ganjil' },
+                    { value: 'Genap', label: 'Genap' },
+                  ]}
+                />
               </div>
             </div>
 
@@ -416,28 +416,30 @@ export const SettingsPage: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                  KKM (0–100)
+                  KKM (0–{form.tilawahBenchmark || 95})
                 </label>
                 <input
                   type="number"
                   min={0}
-                  max={100}
+                  max={form.tilawahBenchmark || 95}
                   value={form.kkm}
-                  onChange={(e) => setForm({ ...form, kkm: clampScore(e.target.value) })}
+                  onChange={(e) =>
+                    setForm({ ...form, kkm: clampScore(e.target.value, form.tilawahBenchmark || 95) })
+                  }
                   className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                  Standar Kolom Rapor
+                  Nilai Maksimal (Standar 95)
                 </label>
                 <input
                   type="number"
-                  min={0}
+                  min={50}
                   max={100}
                   value={form.tilawahBenchmark}
                   onChange={(e) =>
-                    setForm({ ...form, tilawahBenchmark: clampScore(e.target.value) })
+                    setForm({ ...form, tilawahBenchmark: clampScore(e.target.value, 100) })
                   }
                   className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
                 />

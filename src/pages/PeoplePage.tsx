@@ -7,8 +7,7 @@ import {
   generateNextStudentNis,
   sanitizePhoneDigits,
 } from '../utils/formatters';
-import { OnOffLabelToggle } from '../components/ui/Toggles';
-import { StripedProgressBar } from '../components/ui/Loaders';
+import { OnOffLabelToggle, SegmentedRadio } from '../components/ui/Toggles';
 import { TeacherManagerPanel } from '../components/teachers/TeacherManagerPanel';
 
 export const PeoplePage: React.FC = () => {
@@ -28,7 +27,6 @@ export const PeoplePage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'groups' | 'students' | 'teachers'>('groups');
   const [filterGroupId, setFilterGroupId] = useState<string>('all');
-  const [savingPct, setSavingPct] = useState<number | null>(null);
 
   // Strict per-teacher isolation: Guru ONLY sees & manages their own groups & students
   const effectiveTab = !isSuperadmin && activeTab === 'teachers' ? 'groups' : activeTab;
@@ -98,16 +96,6 @@ export const PeoplePage: React.FC = () => {
   const [sParentWa, setSParentWa] = useState('');
   const [sActive, setSActive] = useState(true);
 
-  const runProgress = async (work: () => Promise<void>) => {
-    setSavingPct(25);
-    await new Promise((r) => setTimeout(r, 110));
-    setSavingPct(72);
-    await work();
-    setSavingPct(100);
-    await new Promise((r) => setTimeout(r, 220));
-    setSavingPct(null);
-  };
-
   const handleCaseToggle = (isCaps: boolean) => {
     const next = isCaps ? 'CAPS' : 'PROPER';
     setNameCaseMode(next);
@@ -141,7 +129,7 @@ export const PeoplePage: React.FC = () => {
     setGroupModalOpen(true);
   };
 
-  const handleSaveGroup = async (e: React.FormEvent) => {
+  const handleSaveGroup = (e: React.FormEvent) => {
     e.preventDefault();
     if (!gName.trim()) return;
     const ownerTeacherId = isSuperadmin ? gTeacherId : currentUser?.id || '';
@@ -154,8 +142,8 @@ export const PeoplePage: React.FC = () => {
       active: gActive,
       createdAt: new Date().toISOString(),
     };
-    await runProgress(() => upsertGroup(record));
     setGroupModalOpen(false);
+    void upsertGroup(record);
   };
 
   /* ---- STUDENT HANDLERS (WAJIB ADA KELAS/KELOMPOK TERLEBIH DAHULU) ---- */
@@ -197,7 +185,7 @@ export const PeoplePage: React.FC = () => {
     setStudentModalOpen(true);
   };
 
-  const handleSaveStudent = async (e: React.FormEvent) => {
+  const handleSaveStudent = (e: React.FormEvent) => {
     e.preventDefault();
     const selectedGroup = groupMap[sGroupId];
     if (!selectedGroup) {
@@ -225,8 +213,8 @@ export const PeoplePage: React.FC = () => {
       createdAt: new Date().toISOString(),
     };
 
-    await runProgress(() => upsertStudent(record));
     setStudentModalOpen(false);
+    void upsertStudent(record);
   };
 
   return (
@@ -265,12 +253,6 @@ export const PeoplePage: React.FC = () => {
           />
         </div>
       </div>
-
-      {savingPct !== null && (
-        <div className="prism-glass rounded-2xl p-4">
-          <StripedProgressBar progress={savingPct} label="Menyimpan data…" />
-        </div>
-      )}
 
       {/* Segmented Tabs + Primary Action */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -411,7 +393,9 @@ export const PeoplePage: React.FC = () => {
                     </td>
                     {isSuperadmin && (
                       <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
-                        {teacherMap[grp.teacherId]?.name || 'Belum ditentukan'}
+                        {teacherMap[grp.teacherId]?.name
+                          ? formatPersonName(teacherMap[grp.teacherId].name, nameMode)
+                          : 'Belum ditentukan'}
                       </td>
                     )}
                     <td className="py-3.5 px-3 text-right font-score font-bold text-slate-900 dark:text-sky-50 whitespace-nowrap">
@@ -525,10 +509,12 @@ export const PeoplePage: React.FC = () => {
               <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
                 {scopedStudents.map((st) => {
                   const grp = groupMap[st.groupId];
+                  const displayName = formatPersonName(st.name, nameMode);
+                  const ownerTeacherName = teacherMap[grp?.teacherId || st.teacherId]?.name;
                   return (
                     <tr key={st.id} className="hover:bg-sky-50/70 dark:hover:bg-sky-950/35">
                       <td className="py-3.5 pr-4">
-                        <p className="font-semibold text-slate-900 dark:text-sky-50">{st.name}</p>
+                        <p className="font-semibold text-slate-900 dark:text-sky-50">{displayName}</p>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
                           {st.gender === 'L' ? 'Laki-laki' : 'Perempuan'}
                         </p>
@@ -546,7 +532,7 @@ export const PeoplePage: React.FC = () => {
                       </td>
                       {isSuperadmin && (
                         <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
-                          {teacherMap[grp?.teacherId || st.teacherId]?.name || '—'}
+                          {ownerTeacherName ? formatPersonName(ownerTeacherName, nameMode) : '—'}
                         </td>
                       )}
                       <td className="py-3.5 px-3 font-score text-xs text-slate-700 dark:text-sky-200 whitespace-nowrap">
@@ -801,14 +787,15 @@ export const PeoplePage: React.FC = () => {
                   <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
                     Jenis Kelamin
                   </label>
-                  <select
+                  <SegmentedRadio
                     value={sGender}
-                    onChange={(e) => setSGender(e.target.value as 'L' | 'P')}
-                    className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50"
-                  >
-                    <option value="L">Laki-laki</option>
-                    <option value="P">Perempuan</option>
-                  </select>
+                    onChange={setSGender}
+                    ariaLabel="Pilih jenis kelamin siswa"
+                    options={[
+                      { value: 'L', label: 'Laki-laki' },
+                      { value: 'P', label: 'Perempuan' },
+                    ]}
+                  />
                 </div>
               </div>
 
