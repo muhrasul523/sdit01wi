@@ -29,9 +29,9 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --legacy-peer-deps --no-audit --no-fund
           else
-            npm install --no-audit --no-fund
+            npm install --legacy-peer-deps --no-audit --no-fund
           fi
 
       - name: Configure GitHub Pages
@@ -41,37 +41,40 @@ jobs:
       - name: Build production bundle
         run: npm run build
         env:
-          VITE_GAS_WEB_APP_URL: ${{ vars.VITE_GAS_WEB_APP_URL }}
+          VITE_GAS_WEB_APP_URL: ${{ vars.VITE_GAS_WEB_APP_URL || secrets.VITE_GAS_WEB_APP_URL }}
 
       - name: Auto-configure CNAME, .nojekyll, and WhatsApp OG URLs
         env:
-          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN || secrets.CUSTOM_DOMAIN }}
           PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
           touch dist/.nojekyll
 
           if [ -n "$CUSTOM_DOMAIN" ]; then
-            CLEAN_DOMAIN=$(echo "$CUSTOM_DOMAIN" | sed -E 's#^https?://##; s#/.*$##')
+            CLEAN_DOMAIN=$(echo "$CUSTOM_DOMAIN" | sed -E 's#^https?://##; s#/.*$##' | tr -d '[:space:]')
             echo "$CLEAN_DOMAIN" > dist/CNAME
             SITE_URL="https://${CLEAN_DOMAIN}"
           elif [ -f public/CNAME ]; then
             CLEAN_DOMAIN=$(tr -d '[:space:]' < public/CNAME)
+            echo "$CLEAN_DOMAIN" > dist/CNAME
             SITE_URL="https://${CLEAN_DOMAIN}"
           else
             SITE_URL="${PAGES_BASE_URL%/}"
           fi
 
           if [ -n "$SITE_URL" ] && [ -f dist/index.html ]; then
-            node -e '
+            SITE_URL="$SITE_URL" node --input-type=commonjs -e '
               const fs = require("fs");
-              const siteUrl = process.env.SITE_URL.replace(/\/+$/, "");
+              const rawUrl = process.env.SITE_URL || "";
+              const siteUrl = rawUrl.replace(/\/+$/, "");
+              if (!siteUrl) process.exit(0);
               let html = fs.readFileSync("dist/index.html", "utf8");
               html = html.replace(/property="og:url"\s+content="[^"]*"/g, `property="og:url" content="${siteUrl}/"`);
               html = html.replace(/property="og:image"\s+content="[^"]*"/g, `property="og:image" content="${siteUrl}/og-preview.png"`);
               html = html.replace(/name="twitter:image"\s+content="[^"]*"/g, `name="twitter:image" content="${siteUrl}/og-preview.png"`);
               fs.writeFileSync("dist/index.html", html, "utf8");
               console.log("Updated OG URLs to:", siteUrl);
-            ' SITE_URL="$SITE_URL"
+            '
           fi
 
       - name: Upload Pages artifact
