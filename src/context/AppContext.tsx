@@ -50,8 +50,9 @@ interface AppContextValue {
   saveRubricConfig: (items: RubricItem[], rules: PredicateRule[]) => Promise<void>;
   saveSchoolSettings: (settings: SchoolSettings) => Promise<void>;
   syncDriveFolders: (rootFolderId: string, folders: DriveFolderConfig[]) => Promise<DriveFolderConfig[]>;
-  initRemoteSheets: () => Promise<void>;
-  refreshFromRemote: () => Promise<void>;
+  initRemoteSheets: (customUrl?: string) => Promise<void>;
+  refreshFromRemote: (customUrl?: string) => Promise<void>;
+  pushLocalDataToRemote: (customUrl?: string) => Promise<void>;
 }
 
 const THEME_KEY = 'bthq_theme_dark_v2';
@@ -180,23 +181,98 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [effectiveGasUrl, applyRemoteSnapshot]);
 
-  const refreshFromRemote = useCallback(async () => {
-    if (!effectiveGasUrl) {
-      showToast('info', 'Alamat Web App belum diisi pada Pengaturan.');
-      return;
-    }
-    try {
-      const res = await gasApi.fetchBootstrap(effectiveGasUrl);
-      if (res.ok && res.data) {
-        applyRemoteSnapshot(res.data);
-        showToast('success', 'Data terbaru berhasil dimuat.');
-      } else {
-        showToast('error', res.message || 'Gagal memuat data terbaru.');
+  const refreshFromRemote = useCallback(
+    async (customUrl?: string) => {
+      const targetUrl = (customUrl || '').trim() || effectiveGasUrl;
+      if (!targetUrl) {
+        showToast('info', 'Alamat Web App belum diisi pada Pengaturan.');
+        return;
       }
-    } catch {
-      showToast('error', 'Tidak dapat menjangkau layanan penyimpanan. Periksa koneksi internet.');
-    }
-  }, [effectiveGasUrl, applyRemoteSnapshot, showToast]);
+      if (customUrl && customUrl.trim() !== db.settings.gasWebAppUrlOverride) {
+        setDb((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, gasWebAppUrlOverride: customUrl.trim() },
+        }));
+      }
+      try {
+        const res = await gasApi.fetchBootstrap(targetUrl);
+        if (res.ok && res.data) {
+          applyRemoteSnapshot(res.data);
+          showToast('success', 'Data terbaru dari Google Sheets berhasil dimuat.');
+        } else {
+          showToast('error', res.message || 'Gagal memuat data terbaru.');
+        }
+      } catch {
+        showToast('error', 'Tidak dapat menjangkau layanan penyimpanan. Periksa koneksi internet.');
+      }
+    },
+    [db.settings.gasWebAppUrlOverride, effectiveGasUrl, applyRemoteSnapshot, showToast]
+  );
+
+  const pushLocalDataToRemote = useCallback(
+    async (customUrl?: string) => {
+      const targetUrl = (customUrl || '').trim() || effectiveGasUrl;
+      if (!targetUrl) {
+        showToast('info', 'Masukkan URL Web App Apps Script terlebih dahulu.');
+        return;
+      }
+      if (customUrl && customUrl.trim() !== db.settings.gasWebAppUrlOverride) {
+        setDb((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, gasWebAppUrlOverride: customUrl.trim() },
+        }));
+      }
+      try {
+        const assessmentsPayload = Object.values(db.assessments).map((asm) => {
+          const student = db.students.find((s) => s.id === asm.studentId);
+          const group = db.groups.find((g) => g.id === (asm.groupId || student?.groupId));
+          const summary = calculateOverallAssessment(asm, db.rubricItems, db.predicateRules);
+          return {
+            assessment: asm,
+            summaryMeta: {
+              nis: student?.nis || '',
+              studentName: student?.name || '',
+              groupName: group?.name || student?.halaqah || '',
+              teacherId: group?.teacherId || student?.teacherId || '',
+              tilawahAvg: summary.tilawahAvg,
+              tahfidzAvg: summary.tahfidzAvg,
+              aspekAvg: summary.aspekAvg,
+              overallAvg: summary.overallAvg,
+              predicateLetter: summary.predicate.letter,
+            },
+          };
+        });
+
+        const res = await gasApi.syncAllData(targetUrl, {
+          teachers: db.teachers,
+          groups: db.groups,
+          students: db.students,
+          rubricItems: db.rubricItems,
+          predicateRules: db.predicateRules,
+          settings: db.settings,
+          assessments: assessmentsPayload,
+        });
+        if (res.ok && res.data) {
+          applyRemoteSnapshot(res.data);
+        }
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal mengirim data ke Google Sheets. Pastikan URL Web App benar.');
+      }
+    },
+    [
+      db.assessments,
+      db.groups,
+      db.predicateRules,
+      db.rubricItems,
+      db.settings,
+      db.students,
+      db.teachers,
+      effectiveGasUrl,
+      applyRemoteSnapshot,
+      showToast,
+    ]
+  );
 
   const loginWithCredential = useCallback(
     async (rawInput: string): Promise<{ ok: boolean; message: string }> => {
@@ -549,21 +625,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [effectiveGasUrl, showToast]
   );
 
-  const initRemoteSheets = useCallback(async () => {
-    if (!effectiveGasUrl) {
-      showToast('info', 'Masukkan URL Web App Apps Script terlebih dahulu.');
-      return;
-    }
-    try {
-      const res = await gasApi.initDatabase(effectiveGasUrl);
-      if (res.ok && res.data) {
-        applyRemoteSnapshot(res.data);
+  const initRemoteSheets = useCallback(
+    async (customUrl?: string) => {
+      const targetUrl = (customUrl || '').trim() || effectiveGasUrl;
+      if (!targetUrl) {
+        showToast('info', 'Masukkan URL Web App Apps Script terlebih dahulu.');
+        return;
       }
-      showToast(res.ok ? 'success' : 'error', res.message);
-    } catch {
-      showToast('error', 'Gagal menyiapkan sheet. Pastikan URL Web App sudah benar dan aktif.');
-    }
-  }, [effectiveGasUrl, applyRemoteSnapshot, showToast]);
+      if (customUrl && customUrl.trim() !== db.settings.gasWebAppUrlOverride) {
+        setDb((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, gasWebAppUrlOverride: customUrl.trim() },
+        }));
+      }
+      try {
+        const res = await gasApi.initDatabase(targetUrl);
+        if (res.ok && res.data) {
+          applyRemoteSnapshot(res.data);
+        }
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal menyiapkan sheet. Pastikan URL Web App sudah benar dan aktif.');
+      }
+    },
+    [db.settings.gasWebAppUrlOverride, effectiveGasUrl, applyRemoteSnapshot, showToast]
+  );
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -592,6 +678,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncDriveFolders,
       initRemoteSheets,
       refreshFromRemote,
+      pushLocalDataToRemote,
     }),
     [
       db,
@@ -619,6 +706,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncDriveFolders,
       initRemoteSheets,
       refreshFromRemote,
+      pushLocalDataToRemote,
     ]
   );
 

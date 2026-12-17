@@ -13,8 +13,12 @@ import {
 
 const STORAGE_DB_KEY = 'bthq_smart_grade_store_v3';
 
+export function getGlobalGasUrl(): string {
+  return (import.meta.env.VITE_GAS_WEB_APP_URL || '').trim();
+}
+
 export function getEffectiveGasUrl(overrideUrl?: string): string {
-  const envUrl = (import.meta.env.VITE_GAS_WEB_APP_URL || '').trim();
+  const envUrl = getGlobalGasUrl();
   const runtimeUrl = (overrideUrl || '').trim();
   return runtimeUrl || envUrl;
 }
@@ -214,5 +218,40 @@ export const gasApi = {
       };
     }
     return postToService<{ fileId: string; fileUrl: string }>(gasUrl, 'archiveReportPdf', payload);
+  },
+
+  async syncAllData(
+    gasUrl: string,
+    payload: {
+      teachers: TeacherUser[];
+      groups: ClassGroup[];
+      students: StudentRecord[];
+      rubricItems: RubricItem[];
+      predicateRules: PredicateRule[];
+      settings: SchoolSettings;
+      assessments: Array<{
+        assessment: StudentAssessment;
+        summaryMeta: {
+          nis: string;
+          studentName: string;
+          groupName: string;
+          teacherId: string;
+          tilawahAvg: number;
+          tahfidzAvg: number;
+          aspekAvg: number;
+          overallAvg: number;
+          predicateLetter: string;
+        };
+      }>;
+    }
+  ): Promise<ApiResponse<Partial<AppDatabase>>> {
+    if (!gasUrl) {
+      return {
+        ok: false,
+        connected: false,
+        message: 'Masukkan URL Web App Google Apps Script terlebih dahulu.',
+      };
+    }
+    return postToService<Partial<AppDatabase>>(gasUrl, 'syncAllData', payload);
   },
 };

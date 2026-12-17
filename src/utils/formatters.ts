@@ -27,6 +27,45 @@ export function normalizePhoneKey(raw: string): string {
 }
 
 /**
+ * Generate student NIS using template YYYYMMNNN (e.g., 202612001):
+ * - YYYY: 4-digit current year
+ * - MM: 2-digit current month (01-12)
+ * - NNN: running sequence number that continues across months/years without resetting
+ */
+export function generateNextStudentNis(
+  existingStudents: Array<{ nis?: string }>,
+  now: Date = new Date()
+): string {
+  const year = String(now.getFullYear());
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const prefix = `${year}${month}`;
+
+  let maxSeq = 0;
+  const usedNis = new Set<string>();
+
+  for (const st of existingStudents) {
+    const clean = sanitizePhoneDigits(String(st.nis || ''));
+    if (!clean) continue;
+    usedNis.add(clean);
+    const match = clean.match(/^\d{6}(\d{3,})$/);
+    if (match) {
+      const seq = Number.parseInt(match[1], 10);
+      if (Number.isFinite(seq) && seq > maxSeq) {
+        maxSeq = seq;
+      }
+    }
+  }
+
+  let nextSeq = Math.max(maxSeq, existingStudents.length) + 1;
+  let candidate = `${prefix}${String(nextSeq).padStart(3, '0')}`;
+  while (usedNis.has(candidate)) {
+    nextSeq += 1;
+    candidate = `${prefix}${String(nextSeq).padStart(3, '0')}`;
+  }
+  return candidate;
+}
+
+/**
  * Format person name according to CAPS or PROPER mode.
  * Special Proper Case rule: characters immediately following a single/double quote (' or ")
  * MUST remain lowercase (e.g., "syafi'i" -> "Syafi'i", "ma'ruf" -> "Ma'ruf", "al-'aziz" -> "Al-'aziz").

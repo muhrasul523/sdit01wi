@@ -15,7 +15,7 @@ Aplikasi web progresif (PWA) modern bertema **Glassmorphism Prism** (Mode Terang
 ## Setup Google Sheets & Apps Script (`Code.gs`)
 1. Buat Google Spreadsheet baru, buka **Ekstensi → Apps Script**.
 2. Salin kode dari file `apps_script/Code.gs` (atau langsung salin/unduh dari menu **Pengaturan Sekolah → Kode Code.gs** di dalam aplikasi).
-3. Jalankan fungsi **`setupDatabaseManual`** 1 kali dan setujui izin akses agar 3 sheet (`PENGATURAN`, `DATA_SEKOLAH`, `NILAI_BTHQ`) otomatis dibuat.
+3. Jalankan fungsi **`setupDatabase`** 1 kali dan setujui izin akses agar 3 sheet (`PENGATURAN`, `DATA_SEKOLAH`, `NILAI_BTHQ`) otomatis dibuat.
 4. Klik **Terapkan (Deploy) → Deployment baru → Aplikasi Web** (*Jalankan sebagai: Saya*, *Akses: Siapa saja*), lalu salin URL `/exec`.
 
 ## Deploy Otomatis ke GitHub Pages (Cukup Push)

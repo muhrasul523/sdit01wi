@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Building2,
+  CloudUpload,
   Code2,
   Copy,
   Database,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import codeGsRaw from '../../apps_script/Code.gs?raw';
 import { useApp } from '../context/AppContext';
+import { getGlobalGasUrl } from '../services/gasApi';
 import { DriveFolderConfig, SchoolSettings } from '../types/bthq';
 import { clampScore } from '../utils/formatters';
 import { OnOffLabelToggle } from '../components/ui/Toggles';
@@ -48,12 +50,16 @@ function extractDriveId(input: string): string {
 export const SettingsPage: React.FC = () => {
   const {
     db,
+    effectiveGasUrl,
     saveSchoolSettings,
     syncDriveFolders,
     initRemoteSheets,
     refreshFromRemote,
+    pushLocalDataToRemote,
     showToast,
   } = useApp();
+
+  const globalGasUrl = getGlobalGasUrl();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('identity');
   const [form, setForm] = useState<SchoolSettings>(() => ({ ...db.settings }));
@@ -166,9 +172,9 @@ export const SettingsPage: React.FC = () => {
     setBusyAction('init');
     setProgress({ pct: 35, label: 'Menyiapkan 3 sheet (PENGATURAN, DATA_SEKOLAH, NILAI_BTHQ)…' });
     try {
-      await saveSchoolSettings({ ...form, rootDriveFolderId: extractDriveId(form.rootDriveFolderId) });
+      const activeUrl = form.gasWebAppUrlOverride.trim() || effectiveGasUrl;
       setProgress({ pct: 75, label: 'Menghubungi layanan Google Apps Script…' });
-      await initRemoteSheets();
+      await initRemoteSheets(activeUrl);
       setProgress({ pct: 100, label: 'Selesai' });
     } finally {
       await new Promise((r) => setTimeout(r, 260));
@@ -181,10 +187,25 @@ export const SettingsPage: React.FC = () => {
     setBusyAction('refresh');
     setProgress({ pct: 45, label: 'Mengambil data terbaru dari Google Sheets…' });
     try {
-      await refreshFromRemote();
+      const activeUrl = form.gasWebAppUrlOverride.trim() || effectiveGasUrl;
+      await refreshFromRemote(activeUrl);
       setProgress({ pct: 100, label: 'Data terbaru dimuat' });
     } finally {
       await new Promise((r) => setTimeout(r, 240));
+      setProgress(null);
+      setBusyAction(null);
+    }
+  };
+
+  const handlePushLocalToCloud = async () => {
+    setBusyAction('push');
+    setProgress({ pct: 35, label: 'Mengirim semua data perangkat ini ke Google Sheets…' });
+    try {
+      const activeUrl = form.gasWebAppUrlOverride.trim() || effectiveGasUrl;
+      await pushLocalDataToRemote(activeUrl);
+      setProgress({ pct: 100, label: 'Selesai mengirim data ke Sheet' });
+    } finally {
+      await new Promise((r) => setTimeout(r, 260));
       setProgress(null);
       setBusyAction(null);
     }
@@ -805,7 +826,7 @@ export const SettingsPage: React.FC = () => {
         </section>
       )}
 
-      {/* TAB 4: KONEKSI APPS SCRIPT & 3 SHEET */}
+      {/* TAB 5: KONEKSI APPS SCRIPT & 3 SHEET */}
       {activeTab === 'connection' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
           <div className="border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
@@ -819,6 +840,40 @@ export const SettingsPage: React.FC = () => {
             </p>
           </div>
 
+          {/* Status Koneksi Global vs Perangkat Ini */}
+          <div
+            className={`rounded-xl border px-4 py-3 text-xs space-y-1 ${
+              globalGasUrl
+                ? 'border-teal-300/80 dark:border-teal-700/60 bg-teal-50/75 dark:bg-teal-950/35 text-teal-900 dark:text-teal-100'
+                : effectiveGasUrl
+                  ? 'border-amber-300/80 dark:border-amber-700/60 bg-amber-50/75 dark:bg-amber-950/35 text-amber-900 dark:text-amber-100'
+                  : 'border-rose-300/80 dark:border-rose-800/60 bg-rose-50/75 dark:bg-rose-950/35 text-rose-900 dark:text-rose-100'
+            }`}
+          >
+            {globalGasUrl ? (
+              <>
+                <p className="font-bold">Terhubung Global (Semua HP &amp; Laptop Otomatis Tersambung)</p>
+                <p className="opacity-90">
+                  URL Web App sudah terpasang di GitHub Secret <span className="font-score font-semibold">VITE_GAS_WEB_APP_URL</span>. Semua guru &amp; perangkat otomatis membaca dan menyimpan ke Google Sheets yang sama.
+                </p>
+              </>
+            ) : effectiveGasUrl ? (
+              <>
+                <p className="font-bold">Terhubung Hanya di Perangkat Ini</p>
+                <p className="opacity-90">
+                  Agar data HP, Laptop, dan seluruh HP Guru otomatis tampil tanpa menempel URL satu per satu, tambahkan Secret <span className="font-score font-semibold">VITE_GAS_WEB_APP_URL</span> di GitHub (Settings → Secrets and variables → Actions).
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-bold">Belum Terhubung ke Google Sheets</p>
+                <p className="opacity-90">
+                  Data yang diinput sementara hanya tersimpan di browser perangkat ini dan belum masuk ke Spreadsheet. Tempel URL Web App (/exec) di bawah lalu klik <strong>Kirim Data Perangkat ke Sheet</strong>.
+                </p>
+              </>
+            )}
+          </div>
+
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
               URL Web App Google Apps Script (akhiran /exec)
@@ -827,17 +882,19 @@ export const SettingsPage: React.FC = () => {
               type="url"
               value={form.gasWebAppUrlOverride}
               onChange={(e) => setForm({ ...form, gasWebAppUrlOverride: e.target.value })}
-              placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+              placeholder={
+                globalGasUrl || 'https://script.google.com/macros/s/AKfycb.../exec'
+              }
               className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-xs text-slate-900 dark:text-sky-50"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <button
               type="button"
               disabled={busyAction !== null}
               onClick={() => void handleInitSheets()}
-              className="inline-flex items-center gap-2 h-10 rounded-xl border border-sky-300/80 dark:border-cyan-700/60 bg-sky-50/90 dark:bg-sky-950/60 px-4 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 h-10 rounded-xl border border-sky-300/80 dark:border-cyan-700/60 bg-sky-50/90 dark:bg-sky-950/60 px-4 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <Database className="h-4 w-4" />
               <span>{busyAction === 'init' ? 'Menyiapkan…' : 'Siapkan 3 Sheet Otomatis'}</span>
@@ -847,10 +904,24 @@ export const SettingsPage: React.FC = () => {
               type="button"
               disabled={busyAction !== null}
               onClick={() => void handleRefreshCloud()}
-              className="inline-flex items-center gap-2 h-10 rounded-xl border border-teal-300/80 dark:border-teal-700/60 bg-teal-50/90 dark:bg-teal-950/50 px-4 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-2 h-10 rounded-xl border border-teal-300/80 dark:border-teal-700/60 bg-teal-50/90 dark:bg-teal-950/50 px-4 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`h-4 w-4 ${busyAction === 'refresh' ? 'animate-spin' : ''}`} />
-              <span>{busyAction === 'refresh' ? 'Memuat…' : 'Muat Ulang Data dari Sheet'}</span>
+              <span>{busyAction === 'refresh' ? 'Memuat…' : 'Muat Data dari Sheet'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handlePushLocalToCloud()}
+              className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-4 text-xs font-bold text-white cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <CloudUpload className="h-4 w-4" />
+              <span>
+                {busyAction === 'push'
+                  ? 'Mengirim…'
+                  : `Kirim Data Perangkat ke Sheet (${db.students.length} siswa)`}
+              </span>
             </button>
           </div>
         </section>

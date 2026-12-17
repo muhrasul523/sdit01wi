@@ -2,7 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { FolderKanban, Pencil, Plus, Trash2, UserCheck, Users, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ClassGroup, StudentRecord, TeacherUser } from '../types/bthq';
-import { formatPersonName, sanitizePhoneDigits } from '../utils/formatters';
+import {
+  formatPersonName,
+  generateNextStudentNis,
+  sanitizePhoneDigits,
+} from '../utils/formatters';
 import { OnOffLabelToggle } from '../components/ui/Toggles';
 import { StripedProgressBar } from '../components/ui/Loaders';
 import { TeacherManagerPanel } from '../components/teachers/TeacherManagerPanel';
@@ -170,7 +174,7 @@ export const PeoplePage: React.FC = () => {
       activeGroups[0];
     setEditingStudentId(null);
     setSGroupId(defaultGroup.id);
-    setSNis(String(20260400 + db.students.length + 1));
+    setSNis(generateNextStudentNis(db.students));
     setSName('');
     setSGender('L');
     setSParentWa('');
@@ -209,7 +213,7 @@ export const PeoplePage: React.FC = () => {
 
     const record: StudentRecord = {
       id: editingStudentId || `std-${Date.now()}`,
-      nis: sNis.trim() || String(Date.now()).slice(-6),
+      nis: sNis.trim() || generateNextStudentNis(db.students),
       name: formattedName,
       groupId: selectedGroup.id,
       className: selectedGroup.gradeLevel,
@@ -782,14 +786,15 @@ export const PeoplePage: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                    NIS
+                    NIS (Otomatis: Tahun+Bulan+Urut)
                   </label>
                   <input
                     type="text"
                     required
                     value={sNis}
-                    onChange={(e) => setSNis(e.target.value)}
-                    className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
+                    onChange={(e) => setSNis(sanitizePhoneDigits(e.target.value))}
+                    placeholder="202612001"
+                    className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
                   />
                 </div>
                 <div>

@@ -123,6 +123,8 @@ function doPost(e) {
         return jsonResponse_(handleSyncDriveFolders_(payload));
       case 'archiveReportPdf':
         return jsonResponse_(handleArchiveReportPdf_(payload));
+      case 'syncAllData':
+        return jsonResponse_(handleSyncAllData_(payload));
       default:
         return jsonResponse_({ ok: false, message: 'Perintah tidak dikenali.' });
     }
@@ -135,13 +137,10 @@ function doPost(e) {
 }
 
 /**
- * Jalankan fungsi ini 1 kali dari editor Apps Script untuk membuat 3 sheet awal.
+ * Jalankan fungsi ini 1 kali dari editor Apps Script untuk membuat 3 sheet awal
+ * (PENGATURAN, DATA_SEKOLAH, NILAI_BTHQ). Aman dijalankan ulang — tidak menghapus data yang sudah ada.
  */
 function setupDatabase() {
-  return setupDatabaseManual();
-}
-
-function setupDatabaseManual() {
   var result = handleInitDatabase_();
   Logger.log(JSON.stringify(result));
   return result;
@@ -549,6 +548,165 @@ function handleArchiveReportPdf_(payload) {
       ok: true,
       message: 'Salinan PDF Rapor berhasil disimpan.',
       data: { fileId: createdFile.getId(), fileUrl: createdFile.getUrl() }
+    };
+  });
+}
+
+/**
+ * Mengunggah seluruh data lokal perangkat (guru, kelompok, siswa, nilai, rubrik, pengaturan)
+ * ke 3 sheet utama sekaligus tanpa menghapus data lain yang sudah ada di Spreadsheet.
+ */
+function handleSyncAllData_(payload) {
+  return withLock_(function () {
+    var ss = getSpreadsheet_();
+    var cfgSheet = ensureSheet_(ss, SHEETS.PENGATURAN);
+    var dataSheet = ensureSheet_(ss, SHEETS.DATA_SEKOLAH);
+    var nilaiSheet = ensureSheet_(ss, SHEETS.NILAI_BTHQ);
+    var now = new Date().toISOString();
+
+    if (payload.settings && typeof payload.settings === 'object') {
+      var cleanSettings = {};
+      var keys = Object.keys(payload.settings);
+      for (var k = 0; k < keys.length; k++) {
+        if (keys[k] !== 'gasWebAppUrlOverride') {
+          cleanSettings[keys[k]] = payload.settings[keys[k]];
+        }
+      }
+      upsertRowByCompositeKey_(cfgSheet, ['kunci'], {
+        kunci: 'SCHOOL_SETTINGS',
+        nilaiJson: JSON.stringify(cleanSettings),
+        diperbarui: now
+      });
+    }
+
+    if (Array.isArray(payload.rubricItems) && payload.rubricItems.length > 0) {
+      upsertRowByCompositeKey_(cfgSheet, ['kunci'], {
+        kunci: 'RUBRIC_ITEMS',
+        nilaiJson: JSON.stringify(payload.rubricItems),
+        diperbarui: now
+      });
+    }
+
+    if (Array.isArray(payload.predicateRules) && payload.predicateRules.length > 0) {
+      upsertRowByCompositeKey_(cfgSheet, ['kunci'], {
+        kunci: 'PREDICATE_RULES',
+        nilaiJson: JSON.stringify(payload.predicateRules),
+        diperbarui: now
+      });
+    }
+
+    var teachers = Array.isArray(payload.teachers) ? payload.teachers : [];
+    for (var t = 0; t < teachers.length; t++) {
+      var tc = teachers[t];
+      if (!tc || !tc.id) continue;
+      upsertRowByCompositeKey_(dataSheet, ['jenis', 'id'], {
+        jenis: 'GURU',
+        id: String(tc.id),
+        indukId: '',
+        kode: '',
+        nama: String(tc.name || '').trim(),
+        wa: sanitizeDigits_(tc.waNumber),
+        peran: tc.role === 'superadmin' ? 'superadmin' : 'guru',
+        kelas: String(tc.halaqah || ''),
+        mapel: 'BTHQ',
+        gender: tc.gender === 'P' ? 'P' : 'L',
+        aktif: Boolean(tc.active),
+        extraJson: JSON.stringify({
+          createdAt: tc.createdAt || now,
+          signatureUrl: String(tc.signatureUrl || '')
+        }),
+        diperbarui: now
+      });
+    }
+
+    var groups = Array.isArray(payload.groups) ? payload.groups : [];
+    for (var g = 0; g < groups.length; g++) {
+      var grp = groups[g];
+      if (!grp || !grp.id) continue;
+      upsertRowByCompositeKey_(dataSheet, ['jenis', 'id'], {
+        jenis: 'KELOMPOK',
+        id: String(grp.id),
+        indukId: String(grp.teacherId || ''),
+        kode: String(grp.gradeLevel || ''),
+        nama: String(grp.name || '').trim(),
+        wa: '',
+        peran: '',
+        kelas: String(grp.gradeLevel || ''),
+        mapel: String(grp.subject || 'BTHQ'),
+        gender: '',
+        aktif: Boolean(grp.active),
+        extraJson: JSON.stringify({ createdAt: grp.createdAt || now }),
+        diperbarui: now
+      });
+    }
+
+    var students = Array.isArray(payload.students) ? payload.students : [];
+    for (var s = 0; s < students.length; s++) {
+      var st = students[s];
+      if (!st || !st.id || !st.groupId) continue;
+      upsertRowByCompositeKey_(dataSheet, ['jenis', 'id'], {
+        jenis: 'SISWA',
+        id: String(st.id),
+        indukId: String(st.groupId),
+        kode: String(st.nis || '').trim(),
+        nama: String(st.name || '').trim(),
+        wa: sanitizeDigits_(st.parentWa),
+        peran: String(st.teacherId || ''),
+        kelas: String(st.className || ''),
+        mapel: 'BTHQ',
+        gender: st.gender === 'P' ? 'P' : 'L',
+        aktif: Boolean(st.active),
+        extraJson: JSON.stringify({
+          halaqah: st.halaqah || '',
+          createdAt: st.createdAt || now
+        }),
+        diperbarui: now
+      });
+    }
+
+    var assessments = Array.isArray(payload.assessments) ? payload.assessments : [];
+    for (var a = 0; a < assessments.length; a++) {
+      var entry = assessments[a];
+      if (!entry || !entry.assessment || !entry.assessment.studentId) continue;
+      var asm = entry.assessment;
+      var meta = entry.summaryMeta || {};
+      upsertRowByCompositeKey_(nilaiSheet, ['studentId'], {
+        id: String(asm.id || 'asm-' + asm.studentId),
+        studentId: String(asm.studentId),
+        nis: String(meta.nis || ''),
+        namaSiswa: String(meta.studentName || ''),
+        groupId: String(asm.groupId || ''),
+        namaKelompok: String(meta.groupName || ''),
+        teacherId: String(meta.teacherId || ''),
+        mapel: String(asm.subject || 'BTHQ'),
+        semester: String(asm.semester || ''),
+        tahunAjaran: String(asm.academicYear || ''),
+        jenjangTilawah: String(asm.tilawahLevel || ''),
+        rataTilawah: Number(meta.tilawahAvg || 0),
+        rataTahfidz: Number(meta.tahfidzAvg || 0),
+        rataAspek: Number(meta.aspekAvg || 0),
+        nilaiAkhir: Number(meta.overallAvg || 0),
+        predikat: String(meta.predicateLetter || ''),
+        detailJson: JSON.stringify(asm),
+        diperbaruiOleh: String(asm.updatedBy || ''),
+        diperbarui: now,
+        linkArsipPdf: String(asm.driveArchiveUrl || '')
+      });
+    }
+
+    return {
+      ok: true,
+      message:
+        'Berhasil mengirim ' +
+        teachers.length +
+        ' guru, ' +
+        groups.length +
+        ' kelompok, ' +
+        students.length +
+        ' siswa, dan ' +
+        assessments.length +
+        ' nilai ke Google Sheets.',
+      data: readFullDatabase_(ss)
     };
   });
 }
