@@ -30,6 +30,7 @@ export const RubricPage: React.FC = () => {
   const [items, setItems] = useState<RubricItem[]>(() => [...db.rubricItems]);
   const [rules, setRules] = useState<PredicateRule[]>(() => [...db.predicateRules]);
   const [maxScoreDraft, setMaxScoreDraft] = useState<number>(() => db.settings.tilawahBenchmark || 95);
+  const [kkmDraft, setKkmDraft] = useState<number>(() => db.settings.kkm || 75);
   const [activeCat, setActiveCat] = useState<AssessmentCategory>('aspek');
   const [justSaved, setJustSaved] = useState(false);
 
@@ -97,16 +98,19 @@ export const RubricPage: React.FC = () => {
 
   const applyStandard95Preset = () => {
     setMaxScoreDraft(95);
+    setKkmDraft(75);
     setRules(DEFAULT_PREDICATE_RULES.map((r) => ({ ...r })));
-    showToast('info', 'Standar nilai maksimal 95 & predikat resmi diterapkan. Klik Simpan untuk menyimpan permanen.');
+    showToast('info', 'Standar nilai maksimal 95, KKM 75 & predikat resmi diterapkan. Klik Simpan untuk menyimpan permanen.');
   };
 
   const handleSave = () => {
     const safeMax = Math.max(50, Math.min(100, Math.round(maxScoreDraft) || 95));
+    const safeKkm = Math.max(0, Math.min(safeMax, Math.round(kkmDraft) || 75));
     setMaxScoreDraft(safeMax);
+    setKkmDraft(safeKkm);
     void saveRubricConfig(items, rules);
-    if (safeMax !== db.settings.tilawahBenchmark) {
-      void saveSchoolSettings({ ...db.settings, tilawahBenchmark: safeMax });
+    if (safeMax !== db.settings.tilawahBenchmark || safeKkm !== db.settings.kkm) {
+      void saveSchoolSettings({ ...db.settings, tilawahBenchmark: safeMax, kkm: safeKkm });
     }
     setJustSaved(true);
     window.setTimeout(() => setJustSaved(false), 1600);
@@ -120,7 +124,7 @@ export const RubricPage: React.FC = () => {
             Rubrik &amp; Skala Nilai BTHQ
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-sky-200/80">
-            Atur item penilaian, batas nilai maksimal ({maxScoreDraft}), serta rentang huruf &amp; keterangan rapor. Nilai angka dihitung langsung dari rata-rata tanpa bobot.
+            Atur item penilaian, KKM ({kkmDraft}), batas nilai maksimal ({maxScoreDraft}), serta rentang huruf &amp; keterangan rapor. Nilai angka dihitung langsung dari rata-rata tanpa bobot.
           </p>
         </div>
 
@@ -158,7 +162,7 @@ export const RubricPage: React.FC = () => {
           }`}
         >
           <Award className="h-4 w-4" />
-          <span>2. Skala Predikat (Maks {maxScoreDraft})</span>
+          <span>2. Skala Predikat &amp; KKM</span>
         </button>
       </div>
 
@@ -303,6 +307,24 @@ export const RubricPage: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-end gap-2.5">
+              <div>
+                <label
+                  htmlFor="rubric-kkm-score"
+                  className="block text-[11px] font-semibold text-slate-600 dark:text-sky-200 mb-1"
+                >
+                  KKM (Ketuntasan)
+                </label>
+                <input
+                  id="rubric-kkm-score"
+                  type="number"
+                  min={0}
+                  max={maxScoreDraft}
+                  value={kkmDraft}
+                  onChange={(e) => setKkmDraft(clampScore(e.target.value, maxScoreDraft))}
+                  className="font-score w-24 h-9 rounded-xl border border-amber-300/80 dark:border-amber-700/60 bg-white/95 dark:bg-slate-950/80 px-3 text-right text-sm font-bold text-amber-700 dark:text-amber-300"
+                />
+              </div>
+
               <div>
                 <label
                   htmlFor="rubric-max-score"

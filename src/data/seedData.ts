@@ -159,6 +159,80 @@ export const TILAWAH_LEVEL_OPTIONS: string[] = [
   'Tahsin',
 ];
 
+export interface SurahCatalogItem {
+  id: string;
+  juz: 29 | 30;
+  order: number;
+  arabicName: string;
+  latinName: string;
+}
+
+export const JUZ_30_SURAHS: SurahCatalogItem[] = [
+  { id: 'j30-01', juz: 30, order: 1, arabicName: 'النّاس', latinName: 'An-Nas' },
+  { id: 'j30-02', juz: 30, order: 2, arabicName: 'الفلق', latinName: 'Al-Falaq' },
+  { id: 'j30-03', juz: 30, order: 3, arabicName: 'الإخلاص', latinName: 'Al-Ikhlas' },
+  { id: 'j30-04', juz: 30, order: 4, arabicName: 'اللّهب', latinName: 'Al-Lahab' },
+  { id: 'j30-05', juz: 30, order: 5, arabicName: 'النّصر', latinName: 'An-Nasr' },
+  { id: 'j30-06', juz: 30, order: 6, arabicName: 'الكافرون', latinName: 'Al-Kafirun' },
+  { id: 'j30-07', juz: 30, order: 7, arabicName: 'الكوثر', latinName: 'Al-Kautsar' },
+  { id: 'j30-08', juz: 30, order: 8, arabicName: 'الماعون', latinName: "Al-Ma'un" },
+  { id: 'j30-09', juz: 30, order: 9, arabicName: 'قريْش', latinName: 'Quraisy' },
+  { id: 'j30-10', juz: 30, order: 10, arabicName: 'الفيْل', latinName: 'Al-Fil' },
+  { id: 'j30-11', juz: 30, order: 11, arabicName: 'الهمزة', latinName: 'Al-Humazah' },
+  { id: 'j30-12', juz: 30, order: 12, arabicName: 'العصر', latinName: "Al-'Asr" },
+  { id: 'j30-13', juz: 30, order: 13, arabicName: 'التّكاثر', latinName: 'At-Takatsur' },
+  { id: 'j30-14', juz: 30, order: 14, arabicName: 'القارعة', latinName: "Al-Qari'ah" },
+  { id: 'j30-15', juz: 30, order: 15, arabicName: 'العاديات', latinName: "Al-'Adiyat" },
+  { id: 'j30-16', juz: 30, order: 16, arabicName: 'الزّلزلة', latinName: 'Az-Zalzalah' },
+  { id: 'j30-17', juz: 30, order: 17, arabicName: 'البيّنة', latinName: 'Al-Bayyinah' },
+  { id: 'j30-18', juz: 30, order: 18, arabicName: 'القدْر', latinName: 'Al-Qadr' },
+  { id: 'j30-19', juz: 30, order: 19, arabicName: 'العلق', latinName: "Al-'Alaq" },
+  { id: 'j30-20', juz: 30, order: 20, arabicName: 'التّين', latinName: 'At-Tin' },
+  { id: 'j30-21', juz: 30, order: 21, arabicName: 'الانْشراح', latinName: 'Al-Insyirah' },
+  { id: 'j30-22', juz: 30, order: 22, arabicName: 'الضّحى', latinName: 'Ad-Dhuha' },
+  { id: 'j30-23', juz: 30, order: 23, arabicName: 'اللّيْل', latinName: 'Al-Lail' },
+  { id: 'j30-24', juz: 30, order: 24, arabicName: 'الشّمْس', latinName: 'Asy-Syams' },
+  { id: 'j30-25', juz: 30, order: 25, arabicName: 'البلد', latinName: 'Al-Balad' },
+  { id: 'j30-26', juz: 30, order: 26, arabicName: 'الفجْر', latinName: 'Al-Fajr' },
+  { id: 'j30-27', juz: 30, order: 27, arabicName: 'الغاشية', latinName: 'Al-Ghasyiyah' },
+  { id: 'j30-28', juz: 30, order: 28, arabicName: 'الأعلى', latinName: "Al-A'la" },
+  { id: 'j30-29', juz: 30, order: 29, arabicName: 'الطارق', latinName: 'At-Tariq' },
+  { id: 'j30-30', juz: 30, order: 30, arabicName: 'البروج', latinName: 'Al-Buruj' },
+  { id: 'j30-31', juz: 30, order: 31, arabicName: 'الانْشقاق', latinName: 'Al-Insyiqaq' },
+  { id: 'j30-32', juz: 30, order: 32, arabicName: 'المطففين', latinName: 'Al-Muthaffifin' },
+  { id: 'j30-33', juz: 30, order: 33, arabicName: 'الانفطار', latinName: 'Al-Infithar' },
+  { id: 'j30-34', juz: 30, order: 34, arabicName: 'التكوير', latinName: 'At-Takwir' },
+  { id: 'j30-35', juz: 30, order: 35, arabicName: 'عبس', latinName: "'Abasa" },
+  { id: 'j30-36', juz: 30, order: 36, arabicName: 'النازعات', latinName: "An-Nazi'at" },
+  { id: 'j30-37', juz: 30, order: 37, arabicName: 'النبإ', latinName: "An-Naba'" },
+];
+
+export const JUZ_29_SURAHS: SurahCatalogItem[] = [
+  { id: 'j29-01', juz: 29, order: 1, arabicName: 'المرْسلات', latinName: 'Al-Mursalat' },
+  { id: 'j29-02', juz: 29, order: 2, arabicName: 'الإنسان', latinName: 'Al-Insan' },
+  { id: 'j29-03', juz: 29, order: 3, arabicName: 'القيامة', latinName: 'Al-Qiyamah' },
+  { id: 'j29-04', juz: 29, order: 4, arabicName: 'المدّثّر', latinName: 'Al-Muddassir' },
+  { id: 'j29-05', juz: 29, order: 5, arabicName: 'المزمّل', latinName: 'Al-Muzzammil' },
+  { id: 'j29-06', juz: 29, order: 6, arabicName: 'الجنّ', latinName: 'Al-Jinn' },
+  { id: 'j29-07', juz: 29, order: 7, arabicName: 'نوْح', latinName: 'Nuh' },
+  { id: 'j29-08', juz: 29, order: 8, arabicName: 'المعارج', latinName: "Al-Ma'arij" },
+  { id: 'j29-09', juz: 29, order: 9, arabicName: 'الحاقّة', latinName: 'Al-Haqqah' },
+  { id: 'j29-10', juz: 29, order: 10, arabicName: 'القلم', latinName: 'Al-Qalam' },
+  { id: 'j29-11', juz: 29, order: 11, arabicName: 'الملْك', latinName: 'Al-Mulk' },
+];
+
+export const ALL_TAHFIDZ_SURAHS: SurahCatalogItem[] = [...JUZ_30_SURAHS, ...JUZ_29_SURAHS];
+
+/** Strip Arabic diacritics/spaces for reliable matching between catalog and saved surahs */
+export function normalizeSurahKey(name: string): string {
+  return name
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/\s+/g, '')
+    .trim()
+    .toLowerCase();
+}
+
 export const DEFAULT_PREDICATE_RULES = [
   {
     id: 'pred-a',

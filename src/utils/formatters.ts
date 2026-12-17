@@ -159,7 +159,7 @@ export function calculateTilawahSummary(
     .sort((a, b) => a.order - b.order);
 
   if (activeItems.length === 0) {
-    return { average: 0, totalWeight: 0, predicate: getPredicate(0, rules) };
+    return { total: 0, average: 0, totalWeight: 0, predicate: getPredicate(0, rules) };
   }
 
   let sum = 0;
@@ -171,6 +171,7 @@ export function calculateTilawahSummary(
 
   const average = Math.round((sum / activeItems.length) * 10) / 10;
   return {
+    total: sum,
     average,
     totalWeight: activeItems.length,
     predicate: getPredicate(Math.round(average), rules),
@@ -189,16 +190,18 @@ export function calculateSurahScore(surah: TahfidzSurahEntry): number {
 }
 
 /**
- * Calculate overall Tahfidz summary across all tested surahs.
+ * Calculate overall Tahfidz summary across all tested target surahs.
+ * Bottom average = arithmetic average of each target surah's rounded Angka score.
  */
 export function calculateTahfidzSummary(surahs: TahfidzSurahEntry[], rules: PredicateRule[]) {
   if (surahs.length === 0) {
-    return { average: 0, totalSurahs: 0, passedCount: 0, predicate: getPredicate(0, rules) };
+    return { total: 0, average: 0, totalSurahs: 0, passedCount: 0, predicate: getPredicate(0, rules) };
   }
-  const sum = surahs.reduce((acc, s) => acc + calculateSurahScore(s), 0);
-  const average = Math.round((sum / surahs.length) * 10) / 10;
+  const total = surahs.reduce((acc, s) => acc + Math.round(calculateSurahScore(s)), 0);
+  const average = Math.round((total / surahs.length) * 10) / 10;
   const passedCount = surahs.filter((s) => s.passed).length;
   return {
+    total,
     average,
     totalSurahs: surahs.length,
     passedCount,

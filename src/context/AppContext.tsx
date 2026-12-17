@@ -1,5 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { INITIAL_DATABASE } from '../data/seedData';
+import {
+  createEmptyAssessment,
+  INITIAL_DATABASE,
+  normalizeSurahKey,
+  SurahCatalogItem,
+} from '../data/seedData';
 import { gasApi, getEffectiveGasUrl, loadLocalStore, saveLocalStore } from '../services/gasApi';
 import {
   AppDatabase,
@@ -48,6 +53,7 @@ interface AppContextValue {
   upsertStudent: (student: StudentRecord) => Promise<void>;
   deleteStudent: (studentId: string) => Promise<void>;
   saveAssessment: (assessment: StudentAssessment) => Promise<void>;
+  applyTahfidzTargets: (studentIds: string[], targetSurahs: SurahCatalogItem[]) => Promise<void>;
   saveRubricConfig: (items: RubricItem[], rules: PredicateRule[]) => Promise<void>;
   saveSchoolSettings: (settings: SchoolSettings) => Promise<void>;
   syncDriveFolders: (rootFolderId: string, folders: DriveFolderConfig[]) => Promise<DriveFolderConfig[]>;
@@ -583,6 +589,106 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [currentUser?.name, db.groups, db.predicateRules, db.rubricItems, db.students, effectiveGasUrl, showToast]
   );
 
+  const applyTahfidzTargets = useCallback(
+    async (studentIds: string[], targetSurahs: SurahCatalogItem[]) => {
+      if (studentIds.length === 0) return;
+      const nowIso = new Date().toISOString();
+      const updatedMap: Record<string, StudentAssessment> = {};
+
+      for (const sid of studentIds) {
+        const student = db.students.find((s) => s.id === sid);
+        if (!student) continue;
+        const base =
+          db.assessments[sid] ||
+          createEmptyAssessment(
+            sid,
+            student.groupId,
+            db.rubricItems,
+            db.settings.semester,
+            db.settings.academicYear,
+            currentUser?.name || 'Pengajar BTHQ'
+          );
+
+        const nextSurahs = targetSurahs.map((cat, idx) => {
+          const catKey = normalizeSurahKey(cat.arabicName);
+          const existing = base.tahfidzSurahs.find(
+            (s) =>
+              normalizeSurahKey(s.surahName) === catKey ||
+              s.surahName.trim().toLowerCase() === cat.latinName.toLowerCase()
+          );
+          if (existing) {
+            return { ...existing, surahName: cat.arabicName };
+          }
+          return {
+            id: `sur-${sid}-${cat.id}-${idx}`,
+            surahName: cat.arabicName,
+            fashohah: 0,
+            tajwid: 0,
+            kelancaran: 0,
+            passed: false,
+          };
+        });
+
+        updatedMap[sid] = {
+          ...base,
+          tahfidzSurahs: nextSurahs,
+          updatedBy: currentUser?.name || base.updatedBy,
+          updatedAt: nowIso,
+        };
+      }
+
+      setDb((prev) => ({
+        ...prev,
+        assessments: {
+          ...prev.assessments,
+          ...updatedMap,
+        },
+      }));
+
+      const countStudents = Object.keys(updatedMap).length;
+      showToast(
+        'success',
+        `Target hafalan (${targetSurahs.length} surah) diterapkan untuk ${countStudents} siswa.`
+      );
+
+      if (!effectiveGasUrl) return;
+
+      // Background save without blocking UI
+      for (const stamped of Object.values(updatedMap)) {
+        const student = db.students.find((s) => s.id === stamped.studentId);
+        const group = db.groups.find((g) => g.id === (stamped.groupId || student?.groupId));
+        const summary = calculateOverallAssessment(stamped, db.rubricItems, db.predicateRules);
+        try {
+          await gasApi.saveAssessment(effectiveGasUrl, stamped, {
+            nis: student?.nis || '',
+            studentName: student?.name || '',
+            groupName: group?.name || student?.halaqah || '',
+            teacherId: group?.teacherId || student?.teacherId || '',
+            tilawahAvg: summary.tilawahAvg,
+            tahfidzAvg: summary.tahfidzAvg,
+            aspekAvg: summary.aspekAvg,
+            overallAvg: summary.overallAvg,
+            predicateLetter: summary.predicate.letter,
+          });
+        } catch {
+          // Abaikan kegagalan sementara pada background save
+        }
+      }
+    },
+    [
+      currentUser?.name,
+      db.assessments,
+      db.groups,
+      db.predicateRules,
+      db.rubricItems,
+      db.settings.academicYear,
+      db.settings.semester,
+      db.students,
+      effectiveGasUrl,
+      showToast,
+    ]
+  );
+
   const saveRubricConfig = useCallback(
     async (items: RubricItem[], rules: PredicateRule[]) => {
       setDb((prev) => ({
@@ -682,6 +788,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       upsertStudent,
       deleteStudent,
       saveAssessment,
+      applyTahfidzTargets,
       saveRubricConfig,
       saveSchoolSettings,
       syncDriveFolders,
@@ -710,6 +817,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       upsertStudent,
       deleteStudent,
       saveAssessment,
+      applyTahfidzTargets,
       saveRubricConfig,
       saveSchoolSettings,
       syncDriveFolders,

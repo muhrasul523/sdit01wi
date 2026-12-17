@@ -766,7 +766,7 @@ export const RaporPage: React.FC = () => {
                           <td className="border border-black py-1 font-bold">{pred.letter}</td>
                           <td className="border border-black px-2 py-1">
                             {(() => {
-                              const ket = sur.customNote?.trim() || pred.arabicLabel || pred.label;
+                              const ket = pred.arabicLabel || pred.label;
                               return (
                                 <span
                                   className={
@@ -879,7 +879,7 @@ export const RaporPage: React.FC = () => {
                             </span>
                           ) : (
                             (() => {
-                              const ket = entry?.customNote?.trim() || pred.arabicLabel || pred.label;
+                              const ket = pred.arabicLabel || pred.label;
                               return (
                                 <span
                                   className={
