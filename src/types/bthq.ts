@@ -11,13 +11,14 @@ export interface TeacherUser {
   role: UserRole;
   halaqah: string;
   active: boolean;
+  signatureUrl?: string; // Opsional: TTD pengajar Al-Qur'an (data URL / URL gambar)
   createdAt: string;
 }
 
 export interface ClassGroup {
   id: string;
   name: string; // e.g., "Halaqah Wafa 4A"
-  gradeLevel: string; // e.g., "4A"
+  gradeLevel: string; // e.g., "IV A2"
   teacherId: string; // 1 guru menangani beberapa kelas/kelompok
   subject: string; // Fokus saat ini: "BTHQ"
   active: boolean;
@@ -40,10 +41,11 @@ export interface StudentRecord {
 
 export interface PredicateRule {
   id: string;
-  letter: string; // A, B, C, D
+  letter: string; // A, B+, B, C, D
   minScore: number;
   maxScore: number;
   label: string;
+  arabicLabel?: string; // e.g., ممتاز, جيد جدا, جيد, مقبول, ضعيف
   description: string;
 }
 
@@ -52,6 +54,7 @@ export interface RubricItem {
   category: AssessmentCategory;
   code: string;
   name: string;
+  arabicName?: string;
   weight: number;
   order: number;
   active: boolean;
@@ -79,6 +82,7 @@ export interface AspekScoreEntry {
   rubricId: string;
   score: number;
   passed: boolean;
+  notApplicable?: boolean; // True jika belum mengambil materi (mis. Belum Wafa Ghorib)
   customNote?: string;
 }
 
@@ -118,17 +122,25 @@ export interface DriveFolderConfig {
 
 export interface SchoolSettings {
   schoolName: string;
+  arabicSchoolName: string;
   schoolSubtitle: string;
   schoolAddress: string;
   city: string;
+  principalTitle: string;
   principalName: string;
   principalNip: string;
   academicYear: string;
+  arabicAcademicYear: string;
   semester: 'Ganjil' | 'Genap';
   reportDate: string;
   kkm: number;
+  tilawahBenchmark: number; // Nilai standar header kolom (mis. 95)
   logoUrl: string;
   faviconUrl: string;
+  principalSignatureUrl: string;
+  defaultTeacherSignatureUrl: string;
+  showPrincipalSignature: boolean;
+  showTeacherSignature: boolean;
   ogTitle: string;
   ogDescription: string;
   ogImageUrl: string;

@@ -174,36 +174,38 @@ export const DashboardPage: React.FC = () => {
       {/* Student Progress Table */}
       <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
-            <div className="relative flex-1 max-w-md">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 flex-1 items-center">
+            <div className={`relative min-w-0 ${scopedGroups.length > 0 ? 'sm:col-span-7' : 'sm:col-span-12'}`}>
               <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari nama siswa, NIS, atau kelompok…"
-                className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-950/70 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-sky-50 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-950/70 pl-10 pr-4 text-sm text-slate-900 dark:text-sky-50 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
               />
             </div>
 
             {scopedGroups.length > 0 && (
-              <select
-                value={groupFilter}
-                onChange={(e) => setGroupFilter(e.target.value)}
-                aria-label="Pilih kelas atau kelompok"
-                className="rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-950/70 px-3.5 py-2.5 text-xs font-semibold text-slate-800 dark:text-sky-100"
-              >
-                <option value="all">Semua Kelas / Kelompok</option>
-                {scopedGroups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name} ({g.gradeLevel})
-                  </option>
-                ))}
-              </select>
+              <div className="sm:col-span-5 min-w-0">
+                <select
+                  value={groupFilter}
+                  onChange={(e) => setGroupFilter(e.target.value)}
+                  aria-label="Pilih kelas atau kelompok"
+                  className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-950/70 px-3 text-xs font-semibold text-slate-800 dark:text-sky-100"
+                >
+                  <option value="all">Semua Kelas / Kelompok</option>
+                  {scopedGroups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.gradeLevel})
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
           </div>
 
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-sky-100/70 dark:bg-slate-900/80 border border-sky-200/60 dark:border-cyan-900/50 overflow-x-auto">
+          <div className="flex items-center gap-1 p-1 h-11 rounded-xl bg-sky-100/70 dark:bg-slate-900/80 border border-sky-200/60 dark:border-cyan-900/50 overflow-x-auto">
             {(
               [
                 { id: 'all', label: 'Semua' },
@@ -216,7 +218,7 @@ export const DashboardPage: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => setStatusFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                   statusFilter === tab.id
                     ? 'bg-white dark:bg-sky-900/80 text-sky-800 dark:text-cyan-200 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-sky-100'
@@ -233,13 +235,20 @@ export const DashboardPage: React.FC = () => {
             <DotsElasticLoader label="Mencari data siswa…" />
           </div>
         ) : filteredRows.length === 0 ? (
-          <div className="py-12 text-center space-y-2">
-            <p className="text-sm font-semibold text-slate-700 dark:text-sky-100">
-              Belum ada siswa yang ditampilkan.
+          <div className="py-12 text-center space-y-3">
+            <p className="text-base font-bold text-slate-800 dark:text-sky-50">
+              Belum ada data siswa.
             </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Buat kelas/kelompok terlebih dahulu lalu tambahkan siswa di menu Kelas, Siswa &amp; Guru.
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+              Mulai dengan membuat Kelas / Kelompok terlebih dahulu, lalu tambahkan daftar siswa di dalamnya.
             </p>
+            <Link
+              to="/people"
+              className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-5 text-xs font-semibold text-white"
+            >
+              <FolderKanban className="h-4 w-4" />
+              <span>Mulai Tambah Kelas &amp; Siswa</span>
+            </Link>
           </div>
         ) : (
           <div className="overflow-x-auto">

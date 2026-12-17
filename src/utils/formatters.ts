@@ -162,23 +162,21 @@ export function calculateAspekSummary(
   }
 
   let total = 0;
-  let weightedSum = 0;
-  let totalWeight = 0;
+  let filledCount = 0;
 
   for (const item of activeItems) {
     const entry = scores.find((s) => s.rubricId === item.id);
+    if (entry?.notApplicable) continue;
     const val = clampScore(entry?.score ?? 0);
-    const weight = item.weight > 0 ? item.weight : 1;
     total += val;
-    weightedSum += val * weight;
-    totalWeight += weight;
+    filledCount += 1;
   }
 
-  const average = totalWeight > 0 ? Math.round((weightedSum / totalWeight) * 10) / 10 : 0;
+  const average = filledCount > 0 ? Math.round((total / filledCount) * 10) / 10 : 0;
   return {
     total,
     average,
-    count: activeItems.length,
+    count: filledCount,
     predicate: getPredicate(Math.round(average), rules),
   };
 }

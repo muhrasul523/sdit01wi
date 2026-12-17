@@ -11,7 +11,7 @@ import {
   TeacherUser,
 } from '../types/bthq';
 
-const STORAGE_DB_KEY = 'bthq_smart_grade_store_v2';
+const STORAGE_DB_KEY = 'bthq_smart_grade_store_v3';
 
 export function getEffectiveGasUrl(overrideUrl?: string): string {
   const envUrl = (import.meta.env.VITE_GAS_WEB_APP_URL || '').trim();

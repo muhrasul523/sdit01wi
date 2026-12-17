@@ -1,6 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FileText, Plus, Save, Trash2 } from 'lucide-react';
+import {
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  FolderKanban,
+  ListChecks,
+  MessageSquareText,
+  Plus,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { createEmptyAssessment } from '../data/seedData';
 import { StudentAssessment, TahfidzSurahEntry } from '../types/bthq';
@@ -12,8 +25,22 @@ import {
   clampScore,
   getPredicate,
 } from '../utils/formatters';
-import { CheckCrossToggle, NeonToggle } from '../components/ui/Toggles';
+import { CheckCrossToggle, NeonToggle, OnOffLabelToggle } from '../components/ui/Toggles';
 import { StripedProgressBar } from '../components/ui/Loaders';
+
+type GradingTab = 'tilawah' | 'tahfidz' | 'aspek' | 'catatan';
+
+const GRADING_TABS: Array<{
+  id: GradingTab;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'tilawah', label: '1. Tilawah / Mengaji', shortLabel: '1. Tilawah', icon: BookOpen },
+  { id: 'tahfidz', label: '2. Tahfidz / Hafalan', shortLabel: '2. Tahfidz', icon: Sparkles },
+  { id: 'aspek', label: "3. Aspek Al-Qur'an", shortLabel: '3. Aspek', icon: ListChecks },
+  { id: 'catatan', label: '4. Catatan & Target', shortLabel: '4. Catatan', icon: MessageSquareText },
+];
 
 const TILAWAH_LEVEL_PRESETS = [
   'WAFA 1',
@@ -27,7 +54,7 @@ const TILAWAH_LEVEL_PRESETS = [
 ];
 
 export const GradingPage: React.FC = () => {
-  const { db, currentUser, saveAssessment } = useApp();
+  const { db, currentUser, saveAssessment, showToast } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const isSuperadmin = currentUser?.role === 'superadmin';
 
@@ -38,10 +65,11 @@ export const GradingPage: React.FC = () => {
   }, [db.groups, isSuperadmin, currentUser?.id]);
 
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
+  const [activeTab, setActiveTab] = useState<GradingTab>('tilawah');
 
   const activeStudents = useMemo(() => {
     const allowedGroupIds = new Set(scopedGroups.map((g) => g.id));
-    const list = db.students.filter((s) => {
+    return db.students.filter((s) => {
       if (!s.active) return false;
       if (!isSuperadmin && !allowedGroupIds.has(s.groupId) && s.teacherId !== currentUser?.id) {
         return false;
@@ -49,7 +77,6 @@ export const GradingPage: React.FC = () => {
       if (selectedGroupId !== 'all' && s.groupId !== selectedGroupId) return false;
       return true;
     });
-    return list;
   }, [db.students, scopedGroups, isSuperadmin, currentUser?.id, selectedGroupId]);
 
   const paramStudent = searchParams.get('student');
@@ -87,11 +114,11 @@ export const GradingPage: React.FC = () => {
     if (existing) {
       const mergedTilawah = tilawahRubrics.map((rub) => {
         const found = existing.tilawahScores.find((s) => s.rubricId === rub.id);
-        return found || { rubricId: rub.id, score: 85, passed: true };
+        return found || { rubricId: rub.id, score: 0, passed: false };
       });
       const mergedAspek = aspekRubrics.map((rub) => {
         const found = existing.aspekScores.find((s) => s.rubricId === rub.id);
-        return found || { rubricId: rub.id, score: 85, passed: true };
+        return found || { rubricId: rub.id, score: 0, passed: false };
       });
       setDraft({
         ...existing,
@@ -108,7 +135,7 @@ export const GradingPage: React.FC = () => {
           db.rubricItems,
           db.settings.semester,
           db.settings.academicYear,
-          currentUser?.name || 'Guru BTHQ'
+          currentUser?.name || 'Pengajar BTHQ'
         )
       );
     }
@@ -235,7 +262,7 @@ export const GradingPage: React.FC = () => {
 
   const updateAspekScore = (
     rubricId: string,
-    patch: Partial<{ score: number; passed: boolean; customNote: string }>
+    patch: Partial<{ score: number; passed: boolean; notApplicable: boolean; customNote: string }>
   ) => {
     setDraft((prev) => {
       if (!prev) return prev;
@@ -256,60 +283,86 @@ export const GradingPage: React.FC = () => {
     });
   };
 
+  const syncBacaanAndHafalanToAspek = () => {
+    if (!draft || !tilawahSummary || !tahfidzSummary) return;
+    const tilVal = Math.round(tilawahSummary.average);
+    const tahVal = Math.round(tahfidzSummary.average);
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        aspekScores: prev.aspekScores.map((entry) => {
+          const rub = aspekRubrics.find((r) => r.id === entry.rubricId);
+          if (rub?.code === 'ASP_BACAAN') {
+            return { ...entry, score: tilVal, passed: tilVal >= kkm, notApplicable: false };
+          }
+          if (rub?.code === 'ASP_HAFALAN') {
+            return { ...entry, score: tahVal, passed: tahVal >= kkm, notApplicable: false };
+          }
+          return entry;
+        }),
+      };
+    });
+    showToast('success', "Nilai Bacaan & Hafalan Al-Qur'an diisi dari rata-rata Tilawah dan Tahfidz.");
+  };
+
   const handleSave = async () => {
     if (!draft) return;
     setSaveProgress(22);
     await new Promise((r) => setTimeout(r, 120));
-    setSaveProgress(65);
+    setSaveProgress(68);
     await saveAssessment(draft);
     setSaveProgress(100);
     await new Promise((r) => setTimeout(r, 260));
     setSaveProgress(null);
   };
 
+  const currentTabIdx = GRADING_TABS.findIndex((t) => t.id === activeTab);
+
   if (!draft || activeStudents.length === 0) {
     return (
-      <div className="prism-glass rounded-2xl p-8 text-center space-y-3">
+      <div className="prism-glass rounded-2xl p-8 sm:p-10 text-center space-y-3">
         <p className="text-base font-bold text-slate-900 dark:text-sky-50">
           Belum ada siswa pada kelas/kelompok yang dipilih.
         </p>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          Tambahkan kelas/kelompok dan siswa terlebih dahulu untuk mulai mengisi nilai BTHQ.
+        <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+          Tambahkan Kelas / Kelompok dan siswa terlebih dahulu untuk mulai mengisi nilai BTHQ.
         </p>
         <Link
           to="/people"
-          className="prism-cta inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white"
+          className="prism-cta inline-flex items-center gap-2 rounded-xl px-5 h-11 text-xs font-semibold text-white"
         >
-          Buka Kelas &amp; Siswa
+          <FolderKanban className="h-4 w-4" />
+          <span>Buka Kelas &amp; Siswa</span>
         </Link>
       </div>
     );
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Header Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-sky-50">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="space-y-0.5 min-w-0">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-sky-50">
             Input Penilaian BTHQ
           </h1>
-          <p className="text-sm text-slate-600 dark:text-sky-200/80">
-            Mata Pelajaran: <strong>BTHQ</strong> · Skala 0–100 · KKM{' '}
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-sky-200/80">
+            Mapel <strong>BTHQ</strong> · Skala 0–100 · KKM{' '}
             <span className="font-score font-semibold">{kkm}</span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <NeonToggle
             checked={highlightLow}
             onChange={setHighlightLow}
-            label="Sorot Nilai < KKM"
+            label="Sorot < KKM"
             ariaLabel="Sorot nilai di bawah KKM"
           />
           <Link
             to={`/rapor?student=${selectedStudentId}`}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/80 dark:bg-slate-900/70 px-3.5 py-2.5 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 h-10 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-900/75 px-3.5 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-50 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <FileText className="h-4 w-4" />
             <span>Lihat Rapor</span>
@@ -318,10 +371,10 @@ export const GradingPage: React.FC = () => {
             type="button"
             onClick={() => void handleSave()}
             disabled={saveProgress !== null}
-            className="prism-cta inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-4 text-xs font-bold text-white cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             <Save className="h-4 w-4" />
-            <span>Simpan Nilai</span>
+            <span>{saveProgress !== null ? 'Menyimpan…' : 'Simpan Nilai'}</span>
           </button>
         </div>
       </div>
@@ -336,12 +389,18 @@ export const GradingPage: React.FC = () => {
         </div>
       )}
 
-      {/* Hierarchy Selector: Kelas/Kelompok -> Siswa -> Jenjang Tilawah */}
-      <section className="prism-glass rounded-2xl p-4 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-        <div className="md:col-span-3 space-y-1.5">
+      {/* Strictly Aligned Hierarchy Selector (Uniform height h-11, datalist outside cell) */}
+      <datalist id="tilawah-level-list">
+        {TILAWAH_LEVEL_PRESETS.map((lvl) => (
+          <option key={lvl} value={lvl} />
+        ))}
+      </datalist>
+
+      <section className="prism-glass rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+        <div className="lg:col-span-3 min-w-0">
           <label
             htmlFor="grading-group-select"
-            className="text-xs font-semibold text-slate-700 dark:text-sky-100"
+            className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
           >
             1. Kelas / Kelompok
           </label>
@@ -349,7 +408,7 @@ export const GradingPage: React.FC = () => {
             id="grading-group-select"
             value={selectedGroupId}
             onChange={(e) => setSelectedGroupId(e.target.value)}
-            className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
+            className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
           >
             <option value="all">Semua Kelompok</option>
             {scopedGroups.map((g) => (
@@ -360,10 +419,10 @@ export const GradingPage: React.FC = () => {
           </select>
         </div>
 
-        <div className="md:col-span-4 space-y-1.5">
+        <div className="lg:col-span-4 min-w-0">
           <label
             htmlFor="grading-student-select"
-            className="text-xs font-semibold text-slate-700 dark:text-sky-100"
+            className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
           >
             2. Pilih Siswa
           </label>
@@ -371,7 +430,7 @@ export const GradingPage: React.FC = () => {
             id="grading-student-select"
             value={selectedStudentId}
             onChange={(e) => handleSelectStudent(e.target.value)}
-            className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
+            className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
           >
             {activeStudents.map((st) => (
               <option key={st.id} value={st.id}>
@@ -381,10 +440,10 @@ export const GradingPage: React.FC = () => {
           </select>
         </div>
 
-        <div className="md:col-span-2 space-y-1.5">
+        <div className="lg:col-span-2 min-w-0">
           <label
             htmlFor="grading-tilawah-level"
-            className="text-xs font-semibold text-slate-700 dark:text-sky-100"
+            className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
           >
             3. Jenjang Bacaan
           </label>
@@ -394,461 +453,564 @@ export const GradingPage: React.FC = () => {
             value={draft.tilawahLevel}
             onChange={(e) => setDraft({ ...draft, tilawahLevel: e.target.value.toUpperCase() })}
             placeholder="WAFA 4"
-            className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
+            className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
           />
-          <datalist id="tilawah-level-list">
-            {TILAWAH_LEVEL_PRESETS.map((lvl) => (
-              <option key={lvl} value={lvl} />
-            ))}
-          </datalist>
         </div>
 
-        <div className="md:col-span-3 flex items-center justify-between md:justify-end gap-5 text-right">
-          <div>
-            <p className="text-[11px] text-slate-500 dark:text-sky-300/80">Rata Tilawah</p>
-            <p className="font-score text-lg font-bold text-sky-700 dark:text-cyan-300">
-              {tilawahSummary?.average.toFixed(1)} ({tilawahSummary?.predicate.letter})
-            </p>
+        <div className="sm:col-span-2 lg:col-span-3 min-w-0">
+          <p className="block text-xs font-semibold text-slate-500 dark:text-sky-300/80 mb-1.5 leading-4">
+            Ringkasan Nilai Siswa
+          </p>
+          <div className="prism-control grid grid-cols-3 divide-x divide-sky-200/70 dark:divide-cyan-900/60 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/70 dark:bg-slate-950/65 items-center text-center px-1">
+            <div className="px-1">
+              <p className="text-[10px] leading-none text-slate-500 dark:text-sky-300/70">Tilawah</p>
+              <p className="font-score text-xs font-bold text-sky-700 dark:text-cyan-300 mt-0.5">
+                {Math.round(tilawahSummary?.average || 0)} ({tilawahSummary?.predicate.letter})
+              </p>
+            </div>
+            <div className="px-1">
+              <p className="text-[10px] leading-none text-slate-500 dark:text-sky-300/70">Tahfidz</p>
+              <p className="font-score text-xs font-bold text-teal-700 dark:text-teal-300 mt-0.5">
+                {Math.round(tahfidzSummary?.average || 0)} ({tahfidzSummary?.predicate.letter})
+              </p>
+            </div>
+            <div className="px-1">
+              <p className="text-[10px] leading-none text-slate-500 dark:text-sky-300/70">Aspek</p>
+              <p className="font-score text-xs font-bold text-slate-800 dark:text-sky-100 mt-0.5">
+                {Math.round(aspekSummary?.average || 0)} ({aspekSummary?.predicate.letter})
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="text-[11px] text-slate-500 dark:text-sky-300/80">Rata Tahfidz</p>
-            <p className="font-score text-lg font-bold text-teal-700 dark:text-teal-300">
-              {tahfidzSummary?.average.toFixed(1)} ({tahfidzSummary?.predicate.letter})
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* BAGIAN 1: TILAWAH / MENGAJI */}
-      <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-              01. Tilawah / Mengaji ({draft.tilawahLevel || 'WAFA'})
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Isi nilai bacaan siswa pada rentang 0 sampai 100.
-            </p>
-          </div>
-          <span className="font-score text-sm font-bold text-sky-700 dark:text-cyan-300">
-            Nilai Akhir: {tilawahSummary?.average.toFixed(1)} · Predikat{' '}
-            {tilawahSummary?.predicate.letter}
-          </span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
-                <th className="py-2.5 pr-4">Aspek Tilawah</th>
-                <th className="py-2.5 px-3 text-right">Bobot</th>
-                <th className="py-2.5 px-3 w-32">Nilai (0–100)</th>
-                <th className="py-2.5 px-3 text-center">Huruf</th>
-                <th className="py-2.5 px-3">Tuntas</th>
-                <th className="py-2.5 pl-3">Keterangan</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
-              {tilawahRubrics.map((rub) => {
-                const entry = draft.tilawahScores.find((s) => s.rubricId === rub.id) || {
-                  rubricId: rub.id,
-                  score: 0,
-                  passed: false,
-                };
-                const pred = getPredicate(entry.score, db.predicateRules);
-                const isLow = highlightLow && entry.score < kkm;
-                return (
-                  <tr
-                    key={rub.id}
-                    className={isLow ? 'bg-amber-500/10 dark:bg-amber-500/15' : undefined}
-                  >
-                    <td className="py-3 pr-4 font-semibold text-slate-900 dark:text-sky-50">
-                      {rub.name}
-                    </td>
-                    <td className="py-3 px-3 text-right font-score text-xs text-slate-500 dark:text-slate-400">
-                      {rub.weight}%
-                    </td>
-                    <td className="py-3 px-3">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={entry.score}
-                        onChange={(e) =>
-                          updateTilawahScore(rub.id, { score: clampScore(e.target.value) })
-                        }
-                        className={`font-score w-24 rounded-lg border px-2.5 py-1.5 text-sm font-bold text-right ${
-                          isLow
-                            ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200'
-                            : 'border-sky-200/90 dark:border-cyan-800/60 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
-                        }`}
-                      />
-                    </td>
-                    <td className="py-3 px-3 text-center font-score font-bold text-sky-700 dark:text-cyan-300">
-                      {pred.letter}
-                    </td>
-                    <td className="py-3 px-3">
-                      <CheckCrossToggle
-                        size="sm"
-                        checked={entry.passed}
-                        onChange={(val) => updateTilawahScore(rub.id, { passed: val })}
-                        ariaLabel={`Status tuntas ${rub.name}`}
-                      />
-                    </td>
-                    <td className="py-3 pl-3">
-                      <input
-                        type="text"
-                        value={entry.customNote ?? ''}
-                        onChange={(e) => updateTilawahScore(rub.id, { customNote: e.target.value })}
-                        placeholder={pred.label}
-                        className="w-full min-w-[180px] rounded-lg border border-sky-200/70 dark:border-cyan-900/50 bg-white/75 dark:bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-700 dark:text-sky-100"
-                      />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
         </div>
       </section>
 
-      {/* BAGIAN 2: TAHFIDZ / HAFALAN */}
-      <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-              02. Tahfidz / Hafalan Surah
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Tambahkan surah setoran beserta nilai Fashohah, Tajwid, dan Kelancaran.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={newSurahName}
-              onChange={(e) => setNewSurahName(e.target.value)}
-              placeholder="Nama surah (mis. At-Takwir)"
-              className="rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2 text-xs text-slate-900 dark:text-sky-50"
-            />
+      {/* 4 Compact Section Tabs */}
+      <div className="prism-glass rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+        {GRADING_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
             <button
+              key={tab.id}
               type="button"
-              onClick={addSurah}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600/15 dark:bg-cyan-500/20 px-3.5 py-2 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-600/25 cursor-pointer whitespace-nowrap"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center justify-center gap-2 h-10 rounded-xl px-3 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                isActive
+                  ? 'prism-cta text-white shadow-sm'
+                  : 'text-slate-600 dark:text-sky-200/80 hover:bg-sky-100/70 dark:hover:bg-sky-900/40'
+              }`}
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Tambah Surah</span>
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="hidden md:inline truncate">{tab.label}</span>
+              <span className="md:hidden truncate">{tab.shortLabel}</span>
             </button>
-          </div>
-        </div>
+          );
+        })}
+      </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
-                <th className="py-2.5 pr-3">Nama Surah</th>
-                <th className="py-2.5 px-2 w-24 text-right">Fashohah</th>
-                <th className="py-2.5 px-2 w-24 text-right">Tajwid</th>
-                <th className="py-2.5 px-2 w-28 text-right">Kelancaran</th>
-                <th className="py-2.5 px-3 text-right">Rata Surah</th>
-                <th className="py-2.5 px-2 text-center">Huruf</th>
-                <th className="py-2.5 px-3">Tuntas</th>
-                <th className="py-2.5 pl-2 text-right">Hapus</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
-              {draft.tahfidzSurahs.map((sur) => {
-                const avg = calculateSurahScore(sur);
-                const pred = getPredicate(Math.round(avg), db.predicateRules);
-                const isLow = highlightLow && avg < kkm;
-                return (
-                  <tr
-                    key={sur.id}
-                    className={isLow ? 'bg-amber-500/10 dark:bg-amber-500/15' : undefined}
-                  >
-                    <td className="py-3 pr-3">
-                      <input
-                        type="text"
-                        value={sur.surahName}
-                        onChange={(e) => updateSurah(sur.id, { surahName: e.target.value })}
-                        className="w-full min-w-[140px] rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-950/75 px-2.5 py-1.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
-                      />
+      {/* TAB 1: TILAWAH / MENGAJI */}
+      {activeTab === 'tilawah' && (
+        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
+                1. Tilawah / Mengaji ({draft.tilawahLevel || 'WAFA'})
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Isi nilai Fashohah, Tajwid, dan Kelancaran pada skala 0 sampai 100.
+              </p>
+            </div>
+            <span className="font-score text-sm font-bold text-sky-700 dark:text-cyan-300">
+              Rata-rata: {Math.round(tilawahSummary?.average || 0)} ({tilawahSummary?.predicate.letter})
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
+                  <th className="py-2.5 pr-4">Aspek Tilawah</th>
+                  <th className="py-2.5 px-3 w-28">Nilai (0–100)</th>
+                  <th className="py-2.5 px-3 text-center w-20">Huruf</th>
+                  <th className="py-2.5 px-3 w-20">Tuntas</th>
+                  <th className="py-2.5 pl-3">Keterangan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
+                {tilawahRubrics.map((rub) => {
+                  const entry = draft.tilawahScores.find((s) => s.rubricId === rub.id) || {
+                    rubricId: rub.id,
+                    score: 0,
+                    passed: false,
+                  };
+                  const pred = getPredicate(entry.score, db.predicateRules);
+                  const isLow = highlightLow && entry.score > 0 && entry.score < kkm;
+                  return (
+                    <tr
+                      key={rub.id}
+                      className={isLow ? 'bg-amber-500/10 dark:bg-amber-500/15' : undefined}
+                    >
+                      <td className="py-3 pr-4">
+                        <p className="font-semibold text-slate-900 dark:text-sky-50">{rub.name}</p>
+                        {rub.arabicName && (
+                          <p className="font-arabic text-xs text-slate-500 dark:text-sky-300/80">
+                            ({rub.arabicName})
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3 px-3">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={entry.score}
+                          onChange={(e) =>
+                            updateTilawahScore(rub.id, { score: clampScore(e.target.value) })
+                          }
+                          className={`font-score w-24 h-10 rounded-lg border px-2.5 text-sm font-bold text-right ${
+                            isLow
+                              ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200'
+                              : 'border-sky-200/90 dark:border-cyan-800/60 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
+                          }`}
+                        />
+                      </td>
+                      <td className="py-3 px-3 text-center font-score font-bold text-sky-700 dark:text-cyan-300">
+                        {pred.letter}
+                      </td>
+                      <td className="py-3 px-3">
+                        <CheckCrossToggle
+                          size="sm"
+                          checked={entry.passed}
+                          onChange={(val) => updateTilawahScore(rub.id, { passed: val })}
+                          ariaLabel={`Status tuntas ${rub.name}`}
+                        />
+                      </td>
+                      <td className="py-3 pl-3">
+                        <input
+                          type="text"
+                          value={entry.customNote ?? ''}
+                          onChange={(e) => updateTilawahScore(rub.id, { customNote: e.target.value })}
+                          placeholder={pred.arabicLabel || pred.label}
+                          className="w-full min-w-[160px] h-10 rounded-lg border border-sky-200/70 dark:border-cyan-900/50 bg-white/75 dark:bg-slate-950/60 px-3 text-xs text-slate-700 dark:text-sky-100"
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 2: TAHFIDZ / HAFALAN */}
+      {activeTab === 'tahfidz' && (
+        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
+                2. Tahfidz / Hafalan Surah
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Tambahkan nama surah (huruf Arab atau Latin) beserta nilai Fashohah, Tajwid, dan Kelancaran.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={newSurahName}
+                onChange={(e) => setNewSurahName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addSurah();
+                  }
+                }}
+                placeholder="Nama surah (mis. المرسلات / An-Naba')"
+                className="flex-1 sm:w-56 h-10 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-xs text-slate-900 dark:text-sky-50"
+              />
+              <button
+                type="button"
+                onClick={addSurah}
+                className="prism-cta inline-flex items-center gap-1.5 h-10 rounded-xl px-3.5 text-xs font-semibold text-white cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Tambah Surah</span>
+              </button>
+            </div>
+          </div>
+
+          {draft.tahfidzSurahs.length === 0 ? (
+            <div className="py-10 text-center space-y-2 rounded-xl border border-dashed border-sky-200 dark:border-cyan-900/60">
+              <p className="text-sm font-semibold text-slate-700 dark:text-sky-100">
+                Belum ada surah hafalan yang ditambahkan.
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Ketik nama surah di atas lalu klik <strong>Tambah Surah</strong>.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
+                    <th className="py-2.5 pr-3">Surah</th>
+                    <th className="py-2.5 px-2 w-24 text-right">Fashohah</th>
+                    <th className="py-2.5 px-2 w-24 text-right">Tajwid</th>
+                    <th className="py-2.5 px-2 w-28 text-right">Kelancaran</th>
+                    <th className="py-2.5 px-3 text-right">Rata</th>
+                    <th className="py-2.5 px-2 text-center">Huruf</th>
+                    <th className="py-2.5 px-3">Tuntas</th>
+                    <th className="py-2.5 pl-2 text-right">Hapus</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
+                  {draft.tahfidzSurahs.map((sur) => {
+                    const avg = Math.round(calculateSurahScore(sur));
+                    const pred = getPredicate(avg, db.predicateRules);
+                    const isLow = highlightLow && avg > 0 && avg < kkm;
+                    return (
+                      <tr
+                        key={sur.id}
+                        className={isLow ? 'bg-amber-500/10 dark:bg-amber-500/15' : undefined}
+                      >
+                        <td className="py-3 pr-3">
+                          <input
+                            type="text"
+                            value={sur.surahName}
+                            onChange={(e) => updateSurah(sur.id, { surahName: e.target.value })}
+                            className="w-full min-w-[140px] h-10 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-950/75 px-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
+                          />
+                        </td>
+                        <td className="py-3 px-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={sur.fashohah}
+                            onChange={(e) => updateSurah(sur.id, { fashohah: Number(e.target.value) })}
+                            className="font-score w-20 h-10 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 text-right text-sm font-semibold text-slate-900 dark:text-sky-50"
+                          />
+                        </td>
+                        <td className="py-3 px-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={sur.tajwid}
+                            onChange={(e) => updateSurah(sur.id, { tajwid: Number(e.target.value) })}
+                            className="font-score w-20 h-10 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 text-right text-sm font-semibold text-slate-900 dark:text-sky-50"
+                          />
+                        </td>
+                        <td className="py-3 px-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={sur.kelancaran}
+                            onChange={(e) =>
+                              updateSurah(sur.id, { kelancaran: Number(e.target.value) })
+                            }
+                            className="font-score w-20 h-10 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 text-right text-sm font-semibold text-slate-900 dark:text-sky-50"
+                          />
+                        </td>
+                        <td className="py-3 px-3 text-right font-score font-bold text-slate-900 dark:text-sky-50">
+                          {avg}
+                        </td>
+                        <td className="py-3 px-2 text-center font-score font-bold text-teal-700 dark:text-teal-300">
+                          {pred.letter}
+                        </td>
+                        <td className="py-3 px-3">
+                          <CheckCrossToggle
+                            size="sm"
+                            checked={sur.passed}
+                            onChange={(val) => updateSurah(sur.id, { passed: val })}
+                            ariaLabel={`Status tuntas ${sur.surahName}`}
+                          />
+                        </td>
+                        <td className="py-3 pl-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => removeSurah(sur.id)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                            aria-label={`Hapus surah ${sur.surahName}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-sky-200/80 dark:border-cyan-800/60 font-semibold text-sm">
+                    <td colSpan={4} className="py-3 pr-3 text-slate-700 dark:text-sky-100">
+                      Rata-rata Tahfidz ({tahfidzSummary?.totalSurahs} Surah)
                     </td>
-                    <td className="py-3 px-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={sur.fashohah}
-                        onChange={(e) => updateSurah(sur.id, { fashohah: Number(e.target.value) })}
-                        className="font-score w-20 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 py-1.5 text-right text-sm font-semibold text-slate-900 dark:text-sky-50"
-                      />
-                    </td>
-                    <td className="py-3 px-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={sur.tajwid}
-                        onChange={(e) => updateSurah(sur.id, { tajwid: Number(e.target.value) })}
-                        className="font-score w-20 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 py-1.5 text-right text-sm font-semibold text-slate-900 dark:text-sky-50"
-                      />
-                    </td>
-                    <td className="py-3 px-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={sur.kelancaran}
-                        onChange={(e) =>
-                          updateSurah(sur.id, { kelancaran: Number(e.target.value) })
-                        }
-                        className="font-score w-20 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 py-1.5 text-right text-sm font-semibold text-slate-900 dark:text-sky-50"
-                      />
-                    </td>
-                    <td className="py-3 px-3 text-right font-score font-bold text-slate-900 dark:text-sky-50">
-                      {avg.toFixed(1)}
+                    <td className="py-3 px-3 text-right font-score font-bold text-teal-700 dark:text-teal-300">
+                      {Math.round(tahfidzSummary?.average || 0)}
                     </td>
                     <td className="py-3 px-2 text-center font-score font-bold text-teal-700 dark:text-teal-300">
-                      {pred.letter}
+                      {tahfidzSummary?.predicate.letter}
                     </td>
-                    <td className="py-3 px-3">
-                      <CheckCrossToggle
-                        size="sm"
-                        checked={sur.passed}
-                        onChange={(val) => updateSurah(sur.id, { passed: val })}
-                        ariaLabel={`Status tuntas ${sur.surahName}`}
-                      />
-                    </td>
-                    <td className="py-3 pl-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => removeSurah(sur.id)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                        aria-label={`Hapus surah ${sur.surahName}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                    <td colSpan={2} className="py-3 px-3 text-xs text-slate-500 dark:text-slate-400">
+                      {tahfidzSummary?.passedCount}/{tahfidzSummary?.totalSurahs} tuntas
                     </td>
                   </tr>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr className="border-t border-sky-200/80 dark:border-cyan-800/60 font-semibold text-sm">
-                <td colSpan={4} className="py-3 pr-3 text-slate-700 dark:text-sky-100">
-                  Rata-rata Tahfidz ({tahfidzSummary?.totalSurahs} Surah)
-                </td>
-                <td className="py-3 px-3 text-right font-score font-bold text-teal-700 dark:text-teal-300">
-                  {tahfidzSummary?.average.toFixed(1)}
-                </td>
-                <td className="py-3 px-2 text-center font-score font-bold text-teal-700 dark:text-teal-300">
-                  {tahfidzSummary?.predicate.letter}
-                </td>
-                <td colSpan={2} className="py-3 px-3 text-xs text-slate-500 dark:text-slate-400">
-                  {tahfidzSummary?.passedCount}/{tahfidzSummary?.totalSurahs} tuntas
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </section>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
-      {/* BAGIAN 3: ASPEK PEMBELAJARAN AL-QUR'AN */}
-      <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
-          <div>
+      {/* TAB 3: ASPEK PEMBELAJARAN AL-QUR'AN */}
+      {activeTab === 'aspek' && (
+        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
+                3. Aspek Pembelajaran Al-Qur&apos;an
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Item yang belum diambil siswa (seperti Wafa Ghorib/Tajwid) bisa dinonaktifkan agar tidak masuk rata-rata.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={syncBacaanAndHafalanToAspek}
+                className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/80 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Isi Otomatis dari Tilawah &amp; Tahfidz</span>
+              </button>
+              <span className="font-score text-xs sm:text-sm font-bold text-sky-700 dark:text-cyan-300">
+                Jumlah: {aspekSummary?.total} · Rata-rata: {Math.round(aspekSummary?.average || 0)} (
+                {aspekSummary?.predicate.letter})
+              </span>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
+                  <th className="py-2.5 pr-4">Item Penilaian</th>
+                  <th className="py-2.5 px-3 w-24">Dinilai</th>
+                  <th className="py-2.5 px-3 w-28">Nilai (0–100)</th>
+                  <th className="py-2.5 px-3 text-center w-16">Huruf</th>
+                  <th className="py-2.5 pl-3">Keterangan Rapor</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
+                {aspekRubrics.map((rub) => {
+                  const entry = draft.aspekScores.find((s) => s.rubricId === rub.id) || {
+                    rubricId: rub.id,
+                    score: 0,
+                    passed: false,
+                    notApplicable: false,
+                  };
+                  const isNA = Boolean(entry.notApplicable);
+                  const pred = getPredicate(entry.score, db.predicateRules);
+                  const isLow = !isNA && highlightLow && entry.score > 0 && entry.score < kkm;
+                  return (
+                    <tr
+                      key={rub.id}
+                      className={isLow ? 'bg-amber-500/10 dark:bg-amber-500/15' : undefined}
+                    >
+                      <td className="py-3 pr-4">
+                        <p className="font-semibold text-slate-900 dark:text-sky-50">{rub.name}</p>
+                        {rub.arabicName && (
+                          <p className="font-arabic text-xs text-slate-500 dark:text-sky-300/80">
+                            ({rub.arabicName})
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3 px-3">
+                        <OnOffLabelToggle
+                          checked={!isNA}
+                          onChange={(active) =>
+                            updateAspekScore(rub.id, {
+                              notApplicable: !active,
+                              customNote: !active
+                                ? entry.customNote || rub.defaultNote || `Belum ${rub.name}`
+                                : '',
+                            })
+                          }
+                          onText="YA"
+                          offText="BLM"
+                          ariaLabel={`Status ikut penilaian ${rub.name}`}
+                        />
+                      </td>
+                      <td className="py-3 px-3">
+                        {isNA ? (
+                          <span className="text-xs text-slate-400 italic">Belum diambil</span>
+                        ) : (
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={entry.score}
+                            onChange={(e) =>
+                              updateAspekScore(rub.id, { score: clampScore(e.target.value) })
+                            }
+                            className={`font-score w-24 h-10 rounded-lg border px-2.5 text-sm font-bold text-right ${
+                              isLow
+                                ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200'
+                                : 'border-sky-200/90 dark:border-cyan-800/60 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
+                            }`}
+                          />
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-center font-score font-bold text-sky-700 dark:text-cyan-300">
+                        {isNA ? '—' : pred.letter}
+                      </td>
+                      <td className="py-3 pl-3">
+                        <input
+                          type="text"
+                          value={entry.customNote ?? ''}
+                          onChange={(e) => updateAspekScore(rub.id, { customNote: e.target.value })}
+                          placeholder={isNA ? rub.defaultNote : pred.arabicLabel || pred.label}
+                          className="w-full min-w-[180px] h-10 rounded-lg border border-sky-200/70 dark:border-cyan-900/50 bg-white/75 dark:bg-slate-950/60 px-3 text-xs text-slate-700 dark:text-sky-100"
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 4: CATATAN PEMBELAJARAN AL-QUR'AN */}
+      {activeTab === 'catatan' && (
+        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
+          <div className="border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
             <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-              03. Aspek Pembelajaran Al-Qur&apos;an
+              4. Catatan Pembelajaran Al-Qur&apos;an
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Nilai keseluruhan aspek pembelajaran BTHQ siswa.
+              Target dan capaian Bacaan Wafa, Hafalan, serta catatan penutup di bagian bawah rapor.
             </p>
           </div>
-          <span className="font-score text-xs sm:text-sm font-bold text-sky-700 dark:text-cyan-300">
-            Jumlah: {aspekSummary?.total} · Rata-rata: {aspekSummary?.average.toFixed(1)} (
-            {aspekSummary?.predicate.letter})
-          </span>
-        </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
-                <th className="py-2.5 pr-4">Aspek Pembelajaran</th>
-                <th className="py-2.5 px-3 w-32">Nilai (0–100)</th>
-                <th className="py-2.5 px-3 text-center">Huruf</th>
-                <th className="py-2.5 px-3">Tuntas</th>
-                <th className="py-2.5 pl-3">Keterangan Rapor</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
-              {aspekRubrics.map((rub) => {
-                const entry = draft.aspekScores.find((s) => s.rubricId === rub.id) || {
-                  rubricId: rub.id,
-                  score: 0,
-                  passed: false,
-                };
-                const pred = getPredicate(entry.score, db.predicateRules);
-                const isLow = highlightLow && entry.score < kkm;
-                return (
-                  <tr
-                    key={rub.id}
-                    className={isLow ? 'bg-amber-500/10 dark:bg-amber-500/15' : undefined}
-                  >
-                    <td className="py-3 pr-4">
-                      <p className="font-semibold text-slate-900 dark:text-sky-50">{rub.name}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Bobot {rub.weight}%
-                      </p>
-                    </td>
-                    <td className="py-3 px-3">
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        value={entry.score}
-                        onChange={(e) =>
-                          updateAspekScore(rub.id, { score: clampScore(e.target.value) })
-                        }
-                        className={`font-score w-24 rounded-lg border px-2.5 py-1.5 text-sm font-bold text-right ${
-                          isLow
-                            ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200'
-                            : 'border-sky-200/90 dark:border-cyan-800/60 bg-white/90 dark:bg-slate-950/75 text-slate-900 dark:text-sky-50'
-                        }`}
-                      />
-                    </td>
-                    <td className="py-3 px-3 text-center font-score font-bold text-sky-700 dark:text-cyan-300">
-                      {pred.letter}
-                    </td>
-                    <td className="py-3 px-3">
-                      <CheckCrossToggle
-                        size="sm"
-                        checked={entry.passed}
-                        onChange={(val) => updateAspekScore(rub.id, { passed: val })}
-                        ariaLabel={`Status tuntas ${rub.name}`}
-                      />
-                    </td>
-                    <td className="py-3 pl-3">
-                      <input
-                        type="text"
-                        value={entry.customNote ?? ''}
-                        onChange={(e) => updateAspekScore(rub.id, { customNote: e.target.value })}
-                        placeholder={pred.label}
-                        className="w-full min-w-[190px] rounded-lg border border-sky-200/70 dark:border-cyan-900/50 bg-white/75 dark:bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-700 dark:text-sky-100"
-                      />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                Bacaan Wafa — Target
+              </label>
+              <input
+                type="text"
+                value={draft.notes.wafaTarget}
+                onChange={(e) =>
+                  setDraft({ ...draft, notes: { ...draft.notes, wafaTarget: e.target.value } })
+                }
+                placeholder="Contoh: Wafa 5 (Halaman 22)"
+                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                Bacaan Wafa — Capaian
+              </label>
+              <input
+                type="text"
+                value={draft.notes.wafaAchievement}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    notes: { ...draft.notes, wafaAchievement: e.target.value },
+                  })
+                }
+                placeholder="Contoh: Belum Tercapai, Ananda berada di Wafa 4 hal 44"
+                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                Hafalan — Target
+              </label>
+              <input
+                type="text"
+                value={draft.notes.hafalanTarget}
+                onChange={(e) =>
+                  setDraft({ ...draft, notes: { ...draft.notes, hafalanTarget: e.target.value } })
+                }
+                placeholder="Contoh: Qs. Al-Mursalat dan Qs. Al-Insan ayat 1-16"
+                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                Hafalan — Capaian
+              </label>
+              <input
+                type="text"
+                value={draft.notes.hafalanAchievement}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    notes: { ...draft.notes, hafalanAchievement: e.target.value },
+                  })
+                }
+                placeholder="Contoh: Qodarullah belum mencapai target, ananda telah menyelesaikan Surah Al-Mursalat..."
+                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
+              />
+            </div>
+          </div>
 
-      {/* BAGIAN 4: CATATAN PEMBELAJARAN AL-QUR'AN */}
-      <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
-        <div className="border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
-          <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-            04. Catatan Pembelajaran Al-Qur&apos;an
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Target dan capaian Bacaan Wafa, Hafalan, serta catatan penutup untuk orang tua.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-              Bacaan Wafa — Target
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+              Catatan Penutup Pengajar
             </label>
-            <input
-              type="text"
-              value={draft.notes.wafaTarget}
+            <textarea
+              rows={3}
+              value={draft.notes.closingNote}
               onChange={(e) =>
-                setDraft({ ...draft, notes: { ...draft.notes, wafaTarget: e.target.value } })
+                setDraft({ ...draft, notes: { ...draft.notes, closingNote: e.target.value } })
               }
-              placeholder="Contoh: Tuntas WAFA 4 Halaman 1 – 44"
+              placeholder="Alhamdulillah, ananda telah berusaha dengan baik. Semoga Allah mudahkan pencapaian target berikutnya. Barakallahu fiik."
               className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
             />
           </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-              Bacaan Wafa — Capaian
-            </label>
-            <input
-              type="text"
-              value={draft.notes.wafaAchievement}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  notes: { ...draft.notes, wafaAchievement: e.target.value },
-                })
-              }
-              placeholder="Contoh: Tuntas WAFA 4 Halaman 44 (Lanjut WAFA 5)"
-              className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-              Hafalan — Target
-            </label>
-            <input
-              type="text"
-              value={draft.notes.hafalanTarget}
-              onChange={(e) =>
-                setDraft({ ...draft, notes: { ...draft.notes, hafalanTarget: e.target.value } })
-              }
-              placeholder="Contoh: Juz 30 (An-Naba' s.d. 'Abasa)"
-              className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-              Hafalan — Capaian
-            </label>
-            <input
-              type="text"
-              value={draft.notes.hafalanAchievement}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  notes: { ...draft.notes, hafalanAchievement: e.target.value },
-                })
-              }
-              placeholder="Contoh: Hafal lancar An-Naba', An-Nazi'at, dan 'Abasa"
-              className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
-            />
-          </div>
-        </div>
+        </section>
+      )}
 
-        <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-            Catatan Penutup Ustadz / Ustadzah
-          </label>
-          <textarea
-            rows={3}
-            value={draft.notes.closingNote}
-            onChange={(e) =>
-              setDraft({ ...draft, notes: { ...draft.notes, closingNote: e.target.value } })
-            }
-            placeholder="Tuliskan apresiasi, perkembangan adab tilawah, dan saran murojaah di rumah…"
-            className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
-          />
-        </div>
-
-        <div className="flex justify-end pt-2">
+      {/* Compact Footer Tab Navigation & Save */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void handleSave()}
-            disabled={saveProgress !== null}
-            className="prism-cta inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold text-white cursor-pointer"
+            disabled={currentTabIdx <= 0}
+            onClick={() => setActiveTab(GRADING_TABS[currentTabIdx - 1].id)}
+            className="inline-flex items-center gap-1 h-10 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-900/75 px-3.5 text-xs font-semibold text-slate-700 dark:text-sky-100 hover:bg-sky-50 cursor-pointer disabled:opacity-40"
           >
-            <Save className="h-4 w-4" />
-            <span>Simpan Nilai Siswa</span>
+            <ChevronLeft className="h-4 w-4" />
+            <span>Sebelumnya</span>
+          </button>
+          <button
+            type="button"
+            disabled={currentTabIdx >= GRADING_TABS.length - 1}
+            onClick={() => setActiveTab(GRADING_TABS[currentTabIdx + 1].id)}
+            className="inline-flex items-center gap-1 h-10 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-900/75 px-3.5 text-xs font-semibold text-slate-700 dark:text-sky-100 hover:bg-sky-50 cursor-pointer disabled:opacity-40"
+          >
+            <span>Berikutnya</span>
+            <ChevronRight className="h-4 w-4" />
           </button>
         </div>
-      </section>
+
+        <button
+          type="button"
+          onClick={() => void handleSave()}
+          disabled={saveProgress !== null}
+          className="prism-cta inline-flex items-center gap-2 h-11 rounded-xl px-6 text-xs sm:text-sm font-bold text-white cursor-pointer disabled:opacity-60"
+        >
+          <Save className="h-4 w-4" />
+          <span>{saveProgress !== null ? 'Menyimpan…' : 'Simpan Nilai Siswa'}</span>
+        </button>
+      </div>
     </div>
   );
 };

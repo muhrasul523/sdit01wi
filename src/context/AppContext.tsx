@@ -50,6 +50,7 @@ interface AppContextValue {
   saveSchoolSettings: (settings: SchoolSettings) => Promise<void>;
   syncDriveFolders: (rootFolderId: string, folders: DriveFolderConfig[]) => Promise<DriveFolderConfig[]>;
   initRemoteSheets: () => Promise<void>;
+  refreshFromRemote: () => Promise<void>;
 }
 
 const THEME_KEY = 'bthq_theme_dark_v2';
@@ -128,6 +129,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     applyRuntimeBranding(db.settings);
   }, [db]);
 
+  const applyRemoteSnapshot = useCallback((remote: Partial<AppDatabase>) => {
+    setDb((prev) => ({
+      ...prev,
+      teachers: Array.isArray(remote.teachers) ? remote.teachers : prev.teachers,
+      groups: Array.isArray(remote.groups) ? remote.groups : prev.groups,
+      students: Array.isArray(remote.students) ? remote.students : prev.students,
+      rubricItems:
+        Array.isArray(remote.rubricItems) && remote.rubricItems.length > 0
+          ? remote.rubricItems
+          : prev.rubricItems,
+      predicateRules:
+        Array.isArray(remote.predicateRules) && remote.predicateRules.length > 0
+          ? remote.predicateRules
+          : prev.predicateRules,
+      assessments:
+        remote.assessments && typeof remote.assessments === 'object'
+          ? remote.assessments
+          : prev.assessments,
+      settings: {
+        ...prev.settings,
+        ...(remote.settings || {}),
+        gasWebAppUrlOverride: prev.settings.gasWebAppUrlOverride,
+      },
+    }));
+  }, []);
+
   useEffect(() => {
     let active = true;
     const boot = async () => {
@@ -135,23 +162,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (effectiveGasUrl) {
           const res = await gasApi.fetchBootstrap(effectiveGasUrl);
           if (active && res.ok && res.data) {
-            setDb((prev) => ({
-              ...prev,
-              ...res.data,
-              groups: Array.isArray(res.data?.groups) ? res.data.groups : prev.groups,
-              settings: {
-                ...prev.settings,
-                ...(res.data?.settings || {}),
-                gasWebAppUrlOverride: prev.settings.gasWebAppUrlOverride,
-              },
-            }));
+            applyRemoteSnapshot(res.data);
           }
         }
       } catch {
         // Tetap tampilkan data tersimpan bila jaringan sementara terputus
       } finally {
         if (active) {
-          window.setTimeout(() => setIsBooting(false), 280);
+          window.setTimeout(() => setIsBooting(false), 260);
         }
       }
     };
@@ -159,7 +177,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       active = false;
     };
-  }, [effectiveGasUrl]);
+  }, [effectiveGasUrl, applyRemoteSnapshot]);
+
+  const refreshFromRemote = useCallback(async () => {
+    if (!effectiveGasUrl) {
+      showToast('info', 'Alamat Web App belum diisi pada Pengaturan.');
+      return;
+    }
+    try {
+      const res = await gasApi.fetchBootstrap(effectiveGasUrl);
+      if (res.ok && res.data) {
+        applyRemoteSnapshot(res.data);
+        showToast('success', 'Data terbaru berhasil dimuat.');
+      } else {
+        showToast('error', res.message || 'Gagal memuat data terbaru.');
+      }
+    } catch {
+      showToast('error', 'Tidak dapat menjangkau layanan penyimpanan. Periksa koneksi internet.');
+    }
+  }, [effectiveGasUrl, applyRemoteSnapshot, showToast]);
 
   const loginWithCredential = useCallback(
     async (rawInput: string): Promise<{ ok: boolean; message: string }> => {
@@ -468,11 +504,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     try {
       const res = await gasApi.initDatabase(effectiveGasUrl);
+      if (res.ok && res.data) {
+        applyRemoteSnapshot(res.data);
+      }
       showToast(res.ok ? 'success' : 'error', res.message);
     } catch {
       showToast('error', 'Gagal menyiapkan sheet. Pastikan URL Web App sudah benar dan aktif.');
     }
-  }, [effectiveGasUrl, showToast]);
+  }, [effectiveGasUrl, applyRemoteSnapshot, showToast]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -500,6 +539,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveSchoolSettings,
       syncDriveFolders,
       initRemoteSheets,
+      refreshFromRemote,
     }),
     [
       db,
@@ -526,6 +566,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveSchoolSettings,
       syncDriveFolders,
       initRemoteSheets,
+      refreshFromRemote,
     ]
   );
 

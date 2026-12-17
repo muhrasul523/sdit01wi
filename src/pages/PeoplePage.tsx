@@ -299,44 +299,44 @@ export const PeoplePage: React.FC = () => {
       )}
 
       {/* Segmented Tabs + Primary Action */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-sky-100/80 dark:bg-slate-900/80 border border-sky-200/60 dark:border-cyan-900/50 overflow-x-auto">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-sky-100/80 dark:bg-slate-900/80 border border-sky-200/60 dark:border-cyan-900/50 overflow-x-auto max-w-full">
           <button
             type="button"
             onClick={() => setActiveTab('groups')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
               activeTab === 'groups'
                 ? 'bg-white dark:bg-sky-900/80 text-sky-800 dark:text-cyan-200 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-sky-100'
             }`}
           >
-            <FolderKanban className="h-4 w-4" />
+            <FolderKanban className="h-4 w-4 shrink-0" />
             <span>1. Kelas / Kelompok ({scopedGroups.length})</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('students')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
               activeTab === 'students'
                 ? 'bg-white dark:bg-sky-900/80 text-sky-800 dark:text-cyan-200 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-sky-100'
             }`}
           >
-            <Users className="h-4 w-4" />
+            <Users className="h-4 w-4 shrink-0" />
             <span>2. Daftar Siswa ({scopedStudents.length})</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab('teachers')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-2 h-9 px-3.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
               activeTab === 'teachers'
                 ? 'bg-white dark:bg-sky-900/80 text-sky-800 dark:text-cyan-200 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-sky-100'
             }`}
           >
-            <UserCheck className="h-4 w-4" />
+            <UserCheck className="h-4 w-4 shrink-0" />
             <span>3. Daftar Guru ({db.teachers.filter((t) => t.role !== 'superadmin').length})</span>
           </button>
         </div>
@@ -345,7 +345,7 @@ export const PeoplePage: React.FC = () => {
           <button
             type="button"
             onClick={openNewGroup}
-            className="prism-cta inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+            className="prism-cta inline-flex items-center justify-center gap-2 h-10 rounded-xl px-4 text-xs font-semibold text-white cursor-pointer whitespace-nowrap self-start md:self-auto"
           >
             <Plus className="h-4 w-4" />
             <span>Tambah Kelas / Kelompok</span>
@@ -359,7 +359,7 @@ export const PeoplePage: React.FC = () => {
                 value={filterGroupId}
                 onChange={(e) => setFilterGroupId(e.target.value)}
                 aria-label="Saring berdasarkan kelas atau kelompok"
-                className="rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-sky-100"
+                className="h-10 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-xs font-semibold text-slate-800 dark:text-sky-100"
               >
                 <option value="all">Semua Kelas / Kelompok</option>
                 {scopedGroups.map((g) => (
@@ -372,7 +372,7 @@ export const PeoplePage: React.FC = () => {
             <button
               type="button"
               onClick={openNewStudent}
-              className="prism-cta inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+              className="prism-cta inline-flex items-center justify-center gap-2 h-10 rounded-xl px-4 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
             >
               <Plus className="h-4 w-4" />
               <span>Tambah Siswa</span>
@@ -385,7 +385,7 @@ export const PeoplePage: React.FC = () => {
             <button
               type="button"
               onClick={openNewTeacher}
-              className="prism-cta inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold text-white cursor-pointer whitespace-nowrap"
+              className="prism-cta inline-flex items-center justify-center gap-2 h-10 rounded-xl px-4 text-xs font-semibold text-white cursor-pointer whitespace-nowrap self-start md:self-auto"
             >
               <Plus className="h-4 w-4" />
               <span>Tambah Guru</span>
@@ -621,68 +621,90 @@ export const PeoplePage: React.FC = () => {
       {/* TAB 3: DAFTAR GURU */}
       {activeTab === 'teachers' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
-                <th className="py-3 pr-4">Nama Guru</th>
-                <th className="py-3 px-3">Nomor WhatsApp</th>
-                <th className="py-3 px-3">Kelompok Binaan</th>
-                <th className="py-3 px-3">Aktif</th>
-                {isSuperadmin && <th className="py-3 pl-3 text-right">Aksi</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
-              {db.teachers
-                .filter((tc) => tc.role !== 'superadmin')
-                .map((tc) => {
-                  const groupCount = db.groups.filter((g) => g.teacherId === tc.id).length;
-                  return (
-                    <tr key={tc.id} className="hover:bg-sky-50/70 dark:hover:bg-sky-950/35">
-                      <td className="py-3.5 pr-4 font-semibold text-slate-900 dark:text-sky-50">
-                        {tc.name}
-                      </td>
-                      <td className="py-3.5 px-3 font-score text-xs font-semibold text-sky-800 dark:text-cyan-300 whitespace-nowrap">
-                        {tc.waNumber}
-                      </td>
-                      <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
-                        <span className="font-score font-semibold">{groupCount}</span> kelompok ·{' '}
-                        {tc.halaqah}
-                      </td>
-                      <td className="py-3.5 px-3">
-                        <OnOffLabelToggle
-                          checked={tc.active}
-                          disabled={!isSuperadmin}
-                          onChange={(val) => void upsertTeacher({ ...tc, active: val })}
-                          ariaLabel={`Status aktif ${tc.name}`}
-                        />
-                      </td>
-                      {isSuperadmin && (
-                        <td className="py-3.5 pl-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openEditTeacher(tc)}
-                              className="flex h-9 w-9 items-center justify-center rounded-lg border border-sky-200/80 dark:border-cyan-800/50 text-sky-700 dark:text-cyan-300 hover:bg-sky-50 dark:hover:bg-sky-900/50 cursor-pointer"
-                              aria-label={`Ubah ${tc.name}`}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void deleteTeacher(tc.id)}
-                              className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200/80 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                              aria-label={`Hapus ${tc.name}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
+          {db.teachers.filter((tc) => tc.role !== 'superadmin').length === 0 ? (
+            <div className="py-12 text-center space-y-3">
+              <p className="text-base font-bold text-slate-800 dark:text-sky-50">
+                Belum ada Guru BTHQ terdaftar
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                Tambahkan nama guru beserta nomor WhatsApp-nya agar guru dapat masuk ke aplikasi dan
+                mengelola kelas binaannya.
+              </p>
+              {isSuperadmin && (
+                <button
+                  type="button"
+                  onClick={openNewTeacher}
+                  className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-5 text-xs font-semibold text-white cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Tambah Guru Pertama</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
+                  <th className="py-3 pr-4">Nama Guru</th>
+                  <th className="py-3 px-3">Nomor WhatsApp</th>
+                  <th className="py-3 px-3">Kelompok Binaan</th>
+                  <th className="py-3 px-3">Aktif</th>
+                  {isSuperadmin && <th className="py-3 pl-3 text-right">Aksi</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
+                {db.teachers
+                  .filter((tc) => tc.role !== 'superadmin')
+                  .map((tc) => {
+                    const groupCount = db.groups.filter((g) => g.teacherId === tc.id).length;
+                    return (
+                      <tr key={tc.id} className="hover:bg-sky-50/70 dark:hover:bg-sky-950/35">
+                        <td className="py-3.5 pr-4 font-semibold text-slate-900 dark:text-sky-50">
+                          {tc.name}
                         </td>
-                      )}
-                    </tr>
-                  );
-                })}
-            </tbody>
-          </table>
+                        <td className="py-3.5 px-3 font-score text-xs font-semibold text-sky-800 dark:text-cyan-300 whitespace-nowrap">
+                          {tc.waNumber}
+                        </td>
+                        <td className="py-3.5 px-3 text-xs text-slate-600 dark:text-slate-300">
+                          <span className="font-score font-semibold">{groupCount}</span> kelompok ·{' '}
+                          {tc.halaqah}
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <OnOffLabelToggle
+                            checked={tc.active}
+                            disabled={!isSuperadmin}
+                            onChange={(val) => void upsertTeacher({ ...tc, active: val })}
+                            ariaLabel={`Status aktif ${tc.name}`}
+                          />
+                        </td>
+                        {isSuperadmin && (
+                          <td className="py-3.5 pl-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditTeacher(tc)}
+                                className="flex h-9 w-9 items-center justify-center rounded-lg border border-sky-200/80 dark:border-cyan-800/50 text-sky-700 dark:text-cyan-300 hover:bg-sky-50 dark:hover:bg-sky-900/50 cursor-pointer"
+                                aria-label={`Ubah ${tc.name}`}
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void deleteTeacher(tc.id)}
+                                className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200/80 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                                aria-label={`Hapus ${tc.name}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          )}
         </section>
       )}
 
@@ -752,15 +774,16 @@ export const PeoplePage: React.FC = () => {
               </div>
 
               {isSuperadmin && (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-sky-100">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
                     Guru Pembimbing
                   </label>
                   <select
                     value={gTeacherId}
                     onChange={(e) => setGTeacherId(e.target.value)}
-                    className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
+                    className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
                   >
+                    <option value="">— Belum ditentukan (Bisa diatur nanti) —</option>
                     {db.teachers
                       .filter((t) => t.role !== 'superadmin')
                       .map((t) => (

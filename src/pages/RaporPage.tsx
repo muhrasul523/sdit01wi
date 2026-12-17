@@ -1,6 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ClipboardEdit, CloudUpload, ExternalLink, Printer } from 'lucide-react';
+import {
+  ClipboardEdit,
+  CloudUpload,
+  ExternalLink,
+  FileSignature,
+  FileText,
+  FolderKanban,
+  Printer,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { gasApi } from '../services/gasApi';
 import {
@@ -10,12 +20,25 @@ import {
   calculateTilawahSummary,
   getPredicate,
 } from '../utils/formatters';
-import { StripedProgressBar } from '../components/ui/Loaders';
+import { DotsElasticLoader, StripedProgressBar } from '../components/ui/Loaders';
+import { OnOffLabelToggle } from '../components/ui/Toggles';
+
+type RaporControlTab = 'filter' | 'ttd';
 
 export const RaporPage: React.FC = () => {
-  const { db, currentUser, effectiveGasUrl, saveAssessment, showToast } = useApp();
+  const {
+    db,
+    currentUser,
+    effectiveGasUrl,
+    saveAssessment,
+    saveSchoolSettings,
+    upsertTeacher,
+    showToast,
+  } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [controlTab, setControlTab] = useState<RaporControlTab>('filter');
   const [archiveProgress, setArchiveProgress] = useState<number | null>(null);
+  const [uploadingTtd, setUploadingTtd] = useState<'kepsek' | 'guru' | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
   const raporRef = useRef<HTMLDivElement | null>(null);
 
@@ -81,6 +104,95 @@ export const RaporPage: React.FC = () => {
     [assessment, db.rubricItems, db.predicateRules]
   );
 
+  // Extract Tilawah Fashohah, Tajwid, Kelancaran scores cleanly for single-row official table
+  const tilawahFashohah = useMemo(() => {
+    if (!assessment) return 0;
+    const rub = tilawahRubrics.find((r) => r.code === 'TIL_FASHOHAH') || tilawahRubrics[0];
+    return rub ? assessment.tilawahScores.find((s) => s.rubricId === rub.id)?.score ?? 0 : 0;
+  }, [assessment, tilawahRubrics]);
+
+  const tilawahTajwid = useMemo(() => {
+    if (!assessment) return 0;
+    const rub = tilawahRubrics.find((r) => r.code === 'TIL_TAJWID') || tilawahRubrics[1];
+    return rub ? assessment.tilawahScores.find((s) => s.rubricId === rub.id)?.score ?? 0 : 0;
+  }, [assessment, tilawahRubrics]);
+
+  const tilawahKelancaran = useMemo(() => {
+    if (!assessment) return 0;
+    const rub = tilawahRubrics.find((r) => r.code === 'TIL_KELANCARAN') || tilawahRubrics[2];
+    return rub ? assessment.tilawahScores.find((s) => s.rubricId === rub.id)?.score ?? 0 : 0;
+  }, [assessment, tilawahRubrics]);
+
+  const benchmark = db.settings.tilawahBenchmark || 95;
+  const activeTeacherSignature =
+    teacher?.signatureUrl || db.settings.defaultTeacherSignatureUrl || '';
+  const activePrincipalSignature = db.settings.principalSignatureUrl || '';
+
+  const readImageFile = (file: File, onLoad: (dataUrl: string) => void) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') onLoad(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUploadSignature = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: 'kepsek' | 'guru'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingTtd(target);
+    readImageFile(file, async (dataUrl) => {
+      try {
+        if (target === 'kepsek') {
+          await saveSchoolSettings({
+            ...db.settings,
+            principalSignatureUrl: dataUrl,
+            showPrincipalSignature: true,
+          });
+        } else if (teacher) {
+          await upsertTeacher({ ...teacher, signatureUrl: dataUrl });
+          if (!db.settings.showTeacherSignature) {
+            await saveSchoolSettings({ ...db.settings, showTeacherSignature: true });
+          }
+        } else {
+          await saveSchoolSettings({
+            ...db.settings,
+            defaultTeacherSignatureUrl: dataUrl,
+            showTeacherSignature: true,
+          });
+        }
+      } finally {
+        setUploadingTtd(null);
+      }
+    });
+    e.target.value = '';
+  };
+
+  const handleClearSignature = async (target: 'kepsek' | 'guru') => {
+    setUploadingTtd(target);
+    try {
+      if (target === 'kepsek') {
+        await saveSchoolSettings({
+          ...db.settings,
+          principalSignatureUrl: '',
+          showPrincipalSignature: false,
+        });
+      } else if (teacher) {
+        await upsertTeacher({ ...teacher, signatureUrl: '' });
+      } else {
+        await saveSchoolSettings({
+          ...db.settings,
+          defaultTeacherSignatureUrl: '',
+          showTeacherSignature: false,
+        });
+      }
+    } finally {
+      setUploadingTtd(null);
+    }
+  };
+
   const handlePrint = () => {
     window.print();
   };
@@ -93,7 +205,7 @@ export const RaporPage: React.FC = () => {
     const folderCfg = db.settings.driveFolders.find((f) => f.key === 'RAPOR_PDF');
     const pattern = folderCfg?.namingPattern || 'Rapor_BTHQ_{TAHUN}_{SEMESTER}_{KELAS}_{NAMA}.pdf';
     const fileName = pattern
-      .replace('{TAHUN}', db.settings.academicYear.replace('/', '-'))
+      .replace('{TAHUN}', db.settings.academicYear.replace(/[/\s]+/g, '-'))
       .replace('{SEMESTER}', db.settings.semester)
       .replace('{KELAS}', student.className)
       .replace('{NAMA}', student.name.replace(/\s+/g, '_'));
@@ -125,95 +237,262 @@ export const RaporPage: React.FC = () => {
 
   if (!student) {
     return (
-      <div className="prism-glass rounded-2xl p-8 text-center space-y-2">
-        <p className="text-sm font-semibold text-slate-700 dark:text-sky-100">
-          Belum ada data siswa pada kelas/kelompok ini.
+      <div className="prism-glass rounded-2xl p-8 sm:p-10 text-center space-y-3">
+        <p className="text-base font-bold text-slate-900 dark:text-sky-50">
+          Belum ada data siswa untuk dicetak rapornya.
         </p>
+        <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+          Buat Kelas / Kelompok dan tambahkan siswa terlebih dahulu, kemudian isi nilai BTHQ-nya.
+        </p>
+        <Link
+          to="/people"
+          className="prism-cta inline-flex items-center gap-2 rounded-xl px-5 h-11 text-xs font-semibold text-white"
+        >
+          <FolderKanban className="h-4 w-4" />
+          <span>Buka Kelas &amp; Siswa</span>
+        </Link>
       </div>
     );
   }
 
   return (
-    <div className="space-y-5">
-      {/* Control Bar */}
-      <div className="no-print flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 max-w-2xl">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="rapor-group-select"
-              className="text-xs font-semibold text-slate-700 dark:text-sky-100"
-            >
-              Kelas / Kelompok
-            </label>
-            <select
-              id="rapor-group-select"
-              value={selectedGroupId}
-              onChange={(e) => setSelectedGroupId(e.target.value)}
-              className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
-            >
-              <option value="all">Semua Kelompok</option>
-              {scopedGroups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} ({g.gradeLevel})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="rapor-student-select"
-              className="text-xs font-semibold text-slate-700 dark:text-sky-100"
-            >
-              Pilih Rapor Siswa
-            </label>
-            <select
-              id="rapor-student-select"
-              value={student.id}
-              onChange={(e) => setSearchParams({ student: e.target.value })}
-              className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
-            >
-              {activeStudents.map((st) => (
-                <option key={st.id} value={st.id}>
-                  {st.name} — Kelas {st.className}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Link
-            to={`/grading?student=${student.id}`}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/80 dark:bg-slate-900/70 px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-sky-100 hover:bg-sky-50 dark:hover:bg-slate-800 whitespace-nowrap"
-          >
-            <ClipboardEdit className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
-            <span>Ubah Nilai</span>
-          </Link>
-
-          {assessment && effectiveGasUrl && (
+    <div className="space-y-4">
+      {/* Compact Tabbed Control Header */}
+      <section className="no-print prism-glass rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-sky-100/80 dark:bg-slate-900/80 border border-sky-200/60 dark:border-cyan-900/50 self-start">
             <button
               type="button"
-              onClick={() => void handleArchiveReport()}
-              disabled={archiveProgress !== null}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300/80 dark:border-teal-700/60 bg-teal-50/90 dark:bg-teal-950/50 px-3.5 py-2.5 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100/80 cursor-pointer whitespace-nowrap"
+              onClick={() => setControlTab('filter')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                controlTab === 'filter'
+                  ? 'bg-white dark:bg-sky-900/80 text-sky-800 dark:text-cyan-200 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-sky-100'
+              }`}
             >
-              <CloudUpload className="h-4 w-4" />
-              <span>Simpan Arsip Rapor</span>
+              <FileText className="h-3.5 w-3.5" />
+              <span>Pilih Rapor &amp; Cetak</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setControlTab('ttd')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+                controlTab === 'ttd'
+                  ? 'bg-white dark:bg-sky-900/80 text-sky-800 dark:text-cyan-200 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-sky-100'
+              }`}
+            >
+              <FileSignature className="h-3.5 w-3.5" />
+              <span>Tanda Tangan (Opsional)</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={handlePrint}
-            disabled={!assessment}
-            className="prism-cta inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50 whitespace-nowrap"
-          >
-            <Printer className="h-4 w-4" />
-            <span>Cetak / Simpan PDF</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/grading?student=${student.id}`}
+              className="inline-flex items-center gap-1.5 h-10 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-900/75 px-3.5 text-xs font-semibold text-slate-700 dark:text-sky-100 hover:bg-sky-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <ClipboardEdit className="h-4 w-4 text-sky-600 dark:text-cyan-400" />
+              <span>Ubah Nilai</span>
+            </Link>
+
+            {assessment && effectiveGasUrl && (
+              <button
+                type="button"
+                onClick={() => void handleArchiveReport()}
+                disabled={archiveProgress !== null}
+                className="inline-flex items-center gap-1.5 h-10 rounded-xl border border-teal-300/80 dark:border-teal-700/60 bg-teal-50/90 dark:bg-teal-950/50 px-3.5 text-xs font-semibold text-teal-800 dark:text-teal-200 hover:bg-teal-100/80 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <CloudUpload className="h-4 w-4" />
+                <span>Simpan Arsip</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handlePrint}
+              disabled={!assessment}
+              className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-4 text-xs font-bold text-white cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <Printer className="h-4 w-4" />
+              <span>Cetak / PDF</span>
+            </button>
+          </div>
         </div>
-      </div>
+
+        {/* TAB 1: PILIH KELOMPOK & SISWA (Strictly Aligned Grid) */}
+        {controlTab === 'filter' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
+            <div className="min-w-0">
+              <label
+                htmlFor="rapor-group-select"
+                className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
+              >
+                1. Kelas / Kelompok
+              </label>
+              <select
+                id="rapor-group-select"
+                value={selectedGroupId}
+                onChange={(e) => setSelectedGroupId(e.target.value)}
+                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+              >
+                <option value="all">Semua Kelompok</option>
+                {scopedGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g.gradeLevel})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="min-w-0">
+              <label
+                htmlFor="rapor-student-select"
+                className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
+              >
+                2. Pilih Siswa
+              </label>
+              <select
+                id="rapor-student-select"
+                value={student.id}
+                onChange={(e) => setSearchParams({ student: e.target.value })}
+                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+              >
+                {activeStudents.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.name} — Kelas {st.className}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: TTD OPSIONAL GURU & KEPALA SEKOLAH */}
+        {controlTab === 'ttd' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* TTD Kepala Sekolah */}
+            <div className="rounded-xl border border-sky-200/70 dark:border-cyan-900/50 bg-white/60 dark:bg-slate-950/50 p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-sky-50">
+                    TTD Kepala Satuan Pendidikan (Opsional)
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {db.settings.principalName || 'Belum diisi'}
+                  </p>
+                </div>
+                <OnOffLabelToggle
+                  checked={Boolean(db.settings.showPrincipalSignature)}
+                  onChange={(val) =>
+                    void saveSchoolSettings({ ...db.settings, showPrincipalSignature: val })
+                  }
+                  ariaLabel="Tampilkan TTD Kepala Sekolah di rapor"
+                />
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="h-14 w-28 rounded-lg border border-dashed border-sky-300 dark:border-cyan-800 bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                  {uploadingTtd === 'kepsek' ? (
+                    <DotsElasticLoader />
+                  ) : activePrincipalSignature ? (
+                    <img
+                      src={activePrincipalSignature}
+                      alt="TTD Kepala Sekolah"
+                      className="max-h-12 max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[10px] text-slate-400">Belum ada TTD</span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Unggah TTD</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => handleUploadSignature(e, 'kepsek')}
+                    />
+                  </label>
+                  {activePrincipalSignature && (
+                    <button
+                      type="button"
+                      onClick={() => void handleClearSignature('kepsek')}
+                      className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* TTD Pengajar Al-Qur'an */}
+            <div className="rounded-xl border border-sky-200/70 dark:border-cyan-900/50 bg-white/60 dark:bg-slate-950/50 p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-sky-50">
+                    TTD Pengajar Al-Qur&apos;an (Opsional)
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {teacher?.name || assessment?.updatedBy || 'Pengajar BTHQ'}
+                  </p>
+                </div>
+                <OnOffLabelToggle
+                  checked={Boolean(db.settings.showTeacherSignature)}
+                  onChange={(val) =>
+                    void saveSchoolSettings({ ...db.settings, showTeacherSignature: val })
+                  }
+                  ariaLabel="Tampilkan TTD Pengajar di rapor"
+                />
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="h-14 w-28 rounded-lg border border-dashed border-sky-300 dark:border-cyan-800 bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                  {uploadingTtd === 'guru' ? (
+                    <DotsElasticLoader />
+                  ) : activeTeacherSignature ? (
+                    <img
+                      src={activeTeacherSignature}
+                      alt="TTD Pengajar"
+                      className="max-h-12 max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[10px] text-slate-400">Belum ada TTD</span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Unggah TTD</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => handleUploadSignature(e, 'guru')}
+                    />
+                  </label>
+                  {activeTeacherSignature && (
+                    <button
+                      type="button"
+                      onClick={() => void handleClearSignature('guru')}
+                      className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
 
       {archiveProgress !== null && (
         <div className="no-print prism-glass rounded-2xl p-4">
@@ -225,7 +504,7 @@ export const RaporPage: React.FC = () => {
       )}
 
       {assessment?.driveArchiveUrl && (
-        <div className="no-print prism-glass rounded-xl px-4 py-2.5 flex items-center justify-between text-xs">
+        <div className="no-print prism-glass rounded-xl px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
           <span className="text-slate-700 dark:text-sky-100">
             Salinan arsip rapor telah tersimpan.
           </span>
@@ -233,7 +512,7 @@ export const RaporPage: React.FC = () => {
             href={assessment.driveArchiveUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 font-semibold text-sky-700 dark:text-cyan-300 hover:underline"
+            className="inline-flex items-center gap-1 font-semibold text-sky-700 dark:text-cyan-300 hover:underline whitespace-nowrap"
           >
             <span>Buka Salinan</span>
             <ExternalLink className="h-3.5 w-3.5" />
@@ -242,7 +521,7 @@ export const RaporPage: React.FC = () => {
       )}
 
       {!assessment ? (
-        <div className="prism-glass rounded-2xl p-10 text-center space-y-3">
+        <div className="prism-glass rounded-2xl p-8 sm:p-10 text-center space-y-3">
           <p className="text-base font-bold text-slate-900 dark:text-sky-50">
             Nilai BTHQ untuk {student.name} belum diisi.
           </p>
@@ -251,344 +530,448 @@ export const RaporPage: React.FC = () => {
           </p>
           <Link
             to={`/grading?student=${student.id}`}
-            className="prism-cta inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white"
+            className="prism-cta inline-flex items-center gap-2 rounded-xl px-5 h-11 text-xs font-semibold text-white"
           >
             <ClipboardEdit className="h-4 w-4" />
             <span>Isi Nilai Sekarang</span>
           </Link>
         </div>
       ) : (
-        /* PRINT-READY A4 RAPOR DOCUMENT */
-        <article
-          ref={raporRef}
-          className="rapor-sheet mx-auto max-w-[860px] rounded-2xl bg-white text-slate-900 border border-sky-200/80 shadow-xl p-6 sm:p-10 space-y-6"
-        >
-          {/* Kop Laporan */}
-          <header className="flex items-center gap-4 border-b-2 border-sky-800 pb-4">
-            <img
-              src={db.settings.logoUrl || './pwa-192x192.png'}
-              alt={db.settings.schoolName}
-              referrerPolicy="no-referrer"
-              className="h-16 w-16 rounded-xl object-cover border border-slate-200 shrink-0"
-            />
-            <div className="flex-1 text-center sm:text-left">
-              <p className="text-[11px] font-bold tracking-wider text-sky-800 uppercase">
-                Laporan Capaian Pembelajaran BTHQ
-              </p>
-              <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-                {db.settings.schoolName}
-              </h1>
-              <p className="text-xs text-slate-600">{db.settings.schoolSubtitle}</p>
-              <p className="text-[11px] text-slate-500">{db.settings.schoolAddress}</p>
-            </div>
-          </header>
-
-          {/* Identitas Siswa */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 text-xs bg-sky-50/70 rounded-xl p-4 border border-sky-100">
-            <div className="grid grid-cols-[112px_1fr] gap-1">
-              <span className="text-slate-500">Nama Peserta Didik</span>
-              <span className="font-bold text-slate-900">: {student.name}</span>
-              <span className="text-slate-500">Nomor Induk (NIS)</span>
-              <span className="font-score font-semibold text-slate-800">: {student.nis}</span>
-              <span className="text-slate-500">Kelas / Kelompok</span>
-              <span className="font-semibold text-slate-800">
-                : {student.className} / {student.halaqah}
-              </span>
-            </div>
-            <div className="grid grid-cols-[112px_1fr] gap-1">
-              <span className="text-slate-500">Semester</span>
-              <span className="font-semibold text-slate-800">: {db.settings.semester}</span>
-              <span className="text-slate-500">Tahun Pelajaran</span>
-              <span className="font-score font-semibold text-slate-800">
-                : {db.settings.academicYear}
-              </span>
-              <span className="text-slate-500">Guru Pembimbing</span>
-              <span className="font-semibold text-slate-800">
-                : {teacher?.name || assessment.updatedBy}
-              </span>
-            </div>
-          </section>
-
-          {/* 1. TILAWAH / MENGAJI */}
-          <section className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-extrabold text-sky-950">
-                A. Tilawah / Mengaji — Jenjang {assessment.tilawahLevel}
-              </h2>
-              <span className="font-score text-xs font-semibold text-sky-800">
-                KKM: {db.settings.kkm}
-              </span>
-            </div>
-            <table className="w-full text-xs border-collapse border border-slate-300">
-              <thead>
-                <tr className="bg-sky-900 text-white">
-                  <th className="border border-slate-300 px-3 py-2 text-center w-10">No</th>
-                  <th className="border border-slate-300 px-3 py-2 text-left">Aspek Penilaian</th>
-                  <th className="border border-slate-300 px-3 py-2 text-center w-20">Nilai</th>
-                  <th className="border border-slate-300 px-3 py-2 text-center w-16">Huruf</th>
-                  <th className="border border-slate-300 px-3 py-2 text-left">Keterangan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tilawahRubrics.map((rub, idx) => {
-                  const entry = assessment.tilawahScores.find((s) => s.rubricId === rub.id);
-                  const val = entry?.score ?? 0;
-                  const pred = getPredicate(val, db.predicateRules);
-                  return (
-                    <tr key={rub.id}>
-                      <td className="border border-slate-300 px-3 py-1.5 text-center font-score">
-                        {idx + 1}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-1.5 font-medium">{rub.name}</td>
-                      <td className="border border-slate-300 px-3 py-1.5 text-center font-score font-bold">
-                        {val}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-1.5 text-center font-score font-bold text-sky-800">
-                        {pred.letter}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-1.5 text-slate-700">
-                        {entry?.customNote?.trim() || pred.label}
-                      </td>
-                    </tr>
-                  );
-                })}
-                <tr className="bg-sky-50 font-bold">
-                  <td colSpan={2} className="border border-slate-300 px-3 py-2">
-                    Rata-rata Tilawah ({assessment.tilawahLevel})
-                  </td>
-                  <td className="border border-slate-300 px-3 py-2 text-center font-score">
-                    {tilawahSummary?.average.toFixed(1)}
-                  </td>
-                  <td className="border border-slate-300 px-3 py-2 text-center font-score text-sky-900">
-                    {tilawahSummary?.predicate.letter}
-                  </td>
-                  <td className="border border-slate-300 px-3 py-2">
-                    {tilawahSummary?.predicate.label}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </section>
-
-          {/* 2. TAHFIDZ / HAFALAN */}
-          <section className="space-y-2">
-            <h2 className="text-sm font-extrabold text-sky-950">B. Tahfidz / Hafalan Al-Qur&apos;an</h2>
-            <table className="w-full text-xs border-collapse border border-slate-300">
-              <thead>
-                <tr className="bg-sky-900 text-white">
-                  <th className="border border-slate-300 px-2.5 py-2 text-center w-9">No</th>
-                  <th className="border border-slate-300 px-2.5 py-2 text-left">Nama Surah</th>
-                  <th className="border border-slate-300 px-2 py-2 text-center w-16">Fashohah</th>
-                  <th className="border border-slate-300 px-2 py-2 text-center w-16">Tajwid</th>
-                  <th className="border border-slate-300 px-2 py-2 text-center w-20">Kelancaran</th>
-                  <th className="border border-slate-300 px-2 py-2 text-center w-16">Angka</th>
-                  <th className="border border-slate-300 px-2 py-2 text-center w-14">Huruf</th>
-                  <th className="border border-slate-300 px-2.5 py-2 text-left">Keterangan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {assessment.tahfidzSurahs.map((sur, idx) => {
-                  const avg = calculateSurahScore(sur);
-                  const pred = getPredicate(Math.round(avg), db.predicateRules);
-                  return (
-                    <tr key={sur.id}>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-center font-score">
-                        {idx + 1}
-                      </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 font-medium">
-                        {sur.surahName}
-                      </td>
-                      <td className="border border-slate-300 px-2 py-1.5 text-center font-score">
-                        {sur.fashohah}
-                      </td>
-                      <td className="border border-slate-300 px-2 py-1.5 text-center font-score">
-                        {sur.tajwid}
-                      </td>
-                      <td className="border border-slate-300 px-2 py-1.5 text-center font-score">
-                        {sur.kelancaran}
-                      </td>
-                      <td className="border border-slate-300 px-2 py-1.5 text-center font-score font-bold">
-                        {avg.toFixed(1)}
-                      </td>
-                      <td className="border border-slate-300 px-2 py-1.5 text-center font-score font-bold text-teal-800">
-                        {pred.letter}
-                      </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-slate-700">
-                        {sur.customNote?.trim() || pred.label}
-                      </td>
-                    </tr>
-                  );
-                })}
-                <tr className="bg-sky-50 font-bold">
-                  <td colSpan={5} className="border border-slate-300 px-2.5 py-2">
-                    Rata-rata Tahfidz / Hafalan
-                  </td>
-                  <td className="border border-slate-300 px-2 py-2 text-center font-score">
-                    {tahfidzSummary?.average.toFixed(1)}
-                  </td>
-                  <td className="border border-slate-300 px-2 py-2 text-center font-score text-teal-900">
-                    {tahfidzSummary?.predicate.letter}
-                  </td>
-                  <td className="border border-slate-300 px-2.5 py-2">
-                    {tahfidzSummary?.predicate.label}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </section>
-
-          {/* 3. ASPEK PEMBELAJARAN AL-QUR'AN */}
-          <section className="space-y-2">
-            <h2 className="text-sm font-extrabold text-sky-950">
-              C. Aspek Pembelajaran Al-Qur&apos;an
-            </h2>
-            <table className="w-full text-xs border-collapse border border-slate-300">
-              <thead>
-                <tr className="bg-sky-900 text-white">
-                  <th className="border border-slate-300 px-3 py-2 text-center w-10">No</th>
-                  <th className="border border-slate-300 px-3 py-2 text-left">Aspek Pembelajaran</th>
-                  <th className="border border-slate-300 px-3 py-2 text-center w-20">Nilai</th>
-                  <th className="border border-slate-300 px-3 py-2 text-center w-16">Huruf</th>
-                  <th className="border border-slate-300 px-3 py-2 text-left">Keterangan</th>
-                </tr>
-              </thead>
-              <tbody>
-                {aspekRubrics.map((rub, idx) => {
-                  const entry = assessment.aspekScores.find((s) => s.rubricId === rub.id);
-                  const val = entry?.score ?? 0;
-                  const pred = getPredicate(val, db.predicateRules);
-                  return (
-                    <tr key={rub.id}>
-                      <td className="border border-slate-300 px-3 py-1.5 text-center font-score">
-                        {idx + 1}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-1.5 font-medium">{rub.name}</td>
-                      <td className="border border-slate-300 px-3 py-1.5 text-center font-score font-bold">
-                        {val}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-1.5 text-center font-score font-bold text-sky-800">
-                        {pred.letter}
-                      </td>
-                      <td className="border border-slate-300 px-3 py-1.5 text-slate-700">
-                        {entry?.customNote?.trim() || pred.label}
-                      </td>
-                    </tr>
-                  );
-                })}
-                <tr className="bg-slate-50 font-semibold">
-                  <td colSpan={2} className="border border-slate-300 px-3 py-1.5">
-                    Jumlah Nilai
-                  </td>
-                  <td className="border border-slate-300 px-3 py-1.5 text-center font-score font-bold">
-                    {aspekSummary?.total}
-                  </td>
-                  <td colSpan={2} className="border border-slate-300 px-3 py-1.5 text-slate-600">
-                    Total dari {aspekSummary?.count} aspek penilaian
-                  </td>
-                </tr>
-                <tr className="bg-sky-50 font-bold">
-                  <td colSpan={2} className="border border-slate-300 px-3 py-2">
-                    Rata-rata Aspek Pembelajaran
-                  </td>
-                  <td className="border border-slate-300 px-3 py-2 text-center font-score">
-                    {aspekSummary?.average.toFixed(1)}
-                  </td>
-                  <td className="border border-slate-300 px-3 py-2 text-center font-score text-sky-900">
-                    {aspekSummary?.predicate.letter}
-                  </td>
-                  <td className="border border-slate-300 px-3 py-2">
-                    {aspekSummary?.predicate.label}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </section>
-
-          {/* 4. CATATAN PEMBELAJARAN AL-QUR'AN */}
-          <section className="space-y-2">
-            <h2 className="text-sm font-extrabold text-sky-950">
-              D. Catatan Pembelajaran Al-Qur&apos;an
-            </h2>
-            <table className="w-full text-xs border-collapse border border-slate-300">
-              <thead>
-                <tr className="bg-sky-900 text-white">
-                  <th className="border border-slate-300 px-3 py-2 text-left w-36">Bidang</th>
-                  <th className="border border-slate-300 px-3 py-2 text-left">Target</th>
-                  <th className="border border-slate-300 px-3 py-2 text-left">Capaian</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td className="border border-slate-300 px-3 py-2 font-semibold">Bacaan Wafa</td>
-                  <td className="border border-slate-300 px-3 py-2">
-                    {assessment.notes.wafaTarget || '—'}
-                  </td>
-                  <td className="border border-slate-300 px-3 py-2">
-                    {assessment.notes.wafaAchievement || '—'}
-                  </td>
-                </tr>
-                <tr>
-                  <td className="border border-slate-300 px-3 py-2 font-semibold">Hafalan</td>
-                  <td className="border border-slate-300 px-3 py-2">
-                    {assessment.notes.hafalanTarget || '—'}
-                  </td>
-                  <td className="border border-slate-300 px-3 py-2">
-                    {assessment.notes.hafalanAchievement || '—'}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-
-            <div className="rounded-xl border border-slate-300 p-3.5 bg-slate-50/70">
-              <p className="text-[11px] font-bold text-slate-600 mb-1">Catatan Penutup:</p>
-              <p className="text-xs text-slate-800 leading-relaxed">
-                {assessment.notes.closingNote ||
-                  "Terus tingkatkan semangat membaca dan menghafal Al-Qur'an bersama keluarga di rumah."}
-              </p>
-            </div>
-          </section>
-
-          {/* Tanda Tangan */}
-          <footer className="pt-4 grid grid-cols-3 gap-4 text-center text-xs">
-            <div className="space-y-14">
-              <p className="text-slate-600">
-                Mengetahui,
-                <br />
-                Orang Tua / Wali
-              </p>
-              <p className="font-bold text-slate-900 border-t border-slate-400 pt-1 mx-4">
-                ( ................................ )
-              </p>
-            </div>
-
-            <div className="space-y-14">
-              <p className="text-slate-600">
-                Mengetahui,
-                <br />
-                Kepala Sekolah
-              </p>
-              <div>
-                <p className="font-bold text-slate-900 underline">
-                  {db.settings.principalName}
+        /* OFFICIAL A4 BILINGUAL RAPOR DOCUMENT (Matches Screenshot Layout) */
+        <div className="rapor-scroll-wrap overflow-x-auto pb-2">
+          <article
+            ref={raporRef}
+            className="rapor-sheet mx-auto min-w-[720px] max-w-[820px] rounded-2xl bg-white text-black border border-slate-300 shadow-xl p-6 sm:p-8 space-y-3.5 text-[12px] leading-snug"
+          >
+            {/* KOP SURAT 3 KOLOM BILINGUAL (Indonesia - Logo - Arab) */}
+            <header className="grid grid-cols-[1fr_76px_1fr] items-center gap-2 border-b-[3px] border-double border-black pb-2.5">
+              <div className="text-center leading-tight space-y-0.5">
+                <p className="font-bold text-[12px] tracking-tight uppercase">
+                  LAPORAN HASIL BELAJAR AL-QUR&apos;AN
                 </p>
-                <p className="font-score text-[11px] text-slate-600">
-                  {db.settings.principalNip}
+                <p className="font-extrabold text-[12px] uppercase">{db.settings.schoolName}</p>
+                <p className="font-bold text-[11px] uppercase">
+                  TAHUN PELAJARAN {db.settings.academicYear}
                 </p>
               </div>
-            </div>
 
-            <div className="space-y-14">
-              <p className="text-slate-600">
-                {db.settings.city}, {db.settings.reportDate}
-                <br />
-                Guru Pembimbing BTHQ
-              </p>
-              <p className="font-bold text-slate-900 underline">
-                {teacher?.name || assessment.updatedBy}
-              </p>
-            </div>
-          </footer>
-        </article>
+              <div className="flex items-center justify-center">
+                <img
+                  src={db.settings.logoUrl || './pwa-192x192.png'}
+                  alt={db.settings.schoolName}
+                  referrerPolicy="no-referrer"
+                  className="h-14 w-14 object-contain"
+                />
+              </div>
+
+              <div className="font-arabic text-center leading-tight space-y-0.5" dir="rtl">
+                <p className="font-bold text-[15px]">كشف درجات تعليم القرآن</p>
+                <p className="font-bold text-[13px]">{db.settings.arabicSchoolName}</p>
+                <p className="font-bold text-[13px]">
+                  السنة الدراسية {db.settings.arabicAcademicYear || db.settings.academicYear}
+                </p>
+              </div>
+            </header>
+
+            {/* IDENTITAS SISWA */}
+            <section className="pt-0.5">
+              <table className="w-full text-[12px] font-bold">
+                <tbody>
+                  <tr>
+                    <td className="w-24 py-0.5">NAMA</td>
+                    <td className="w-3 py-0.5">:</td>
+                    <td className="py-0.5 uppercase">{student.name}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-0.5">KELAS</td>
+                    <td className="py-0.5">:</td>
+                    <td className="py-0.5 uppercase">{student.className}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-0.5">SEMESTER</td>
+                    <td className="py-0.5">:</td>
+                    <td className="py-0.5 uppercase">{db.settings.semester}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+
+            {/* 1. TILAWAH / MENGAJI */}
+            <section className="space-y-1">
+              <div className="flex items-baseline justify-between font-bold text-[12px]">
+                <span>1. TILAWAH / MENGAJI</span>
+                <span className="font-arabic text-[14px]" dir="rtl">
+                  (تلاوة)
+                </span>
+              </div>
+              <table className="w-full border-collapse border border-black text-center text-[11.5px]">
+                <thead>
+                  <tr className="rapor-cyan-head font-bold">
+                    <th rowSpan={2} className="border border-black px-1.5 py-1 w-9">
+                      No
+                    </th>
+                    <th rowSpan={2} className="border border-black px-2 py-1 w-32">
+                      <div>Level Bacaan</div>
+                      <div className="font-arabic text-[12px]">(مستوى)</div>
+                    </th>
+                    <th className="border border-black px-1.5 py-1 w-20">
+                      <div>Fashohah</div>
+                      <div className="font-arabic text-[11px]">(فصاحة)</div>
+                    </th>
+                    <th className="border border-black px-1.5 py-1 w-20">
+                      <div>Tajwid</div>
+                      <div className="font-arabic text-[11px]">(تجويد)</div>
+                    </th>
+                    <th className="border border-black px-1.5 py-1 w-22">
+                      <div>Kelancaran</div>
+                      <div className="font-arabic text-[11px]">(القراءة)</div>
+                    </th>
+                    <th colSpan={2} className="border border-black px-1.5 py-1">
+                      Nilai
+                    </th>
+                    <th rowSpan={2} className="border border-black px-2 py-1 w-36">
+                      <div>Keterangan</div>
+                      <div className="font-arabic text-[12px]">(تقدير)</div>
+                    </th>
+                  </tr>
+                  <tr className="rapor-cyan-head font-bold">
+                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
+                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
+                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
+                    <th className="border border-black px-2 py-0.5 w-14">Angka</th>
+                    <th className="border border-black px-2 py-0.5 w-12">Huruf</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="border border-black py-1 font-score">1</td>
+                    <td className="border border-black px-2 py-1 font-semibold">
+                      {assessment.tilawahLevel || 'WAFA'}
+                    </td>
+                    <td className="border border-black py-1 font-score">{tilawahFashohah}</td>
+                    <td className="border border-black py-1 font-score">{tilawahTajwid}</td>
+                    <td className="border border-black py-1 font-score">{tilawahKelancaran}</td>
+                    <td className="border border-black py-1 font-score font-bold">
+                      {Math.round(tilawahSummary?.average || 0)}
+                    </td>
+                    <td className="border border-black py-1 font-bold">
+                      {tilawahSummary?.predicate.letter}
+                    </td>
+                    <td className="border border-black px-2 py-1 font-arabic text-[13px] font-bold">
+                      {tilawahSummary?.predicate.arabicLabel || tilawahSummary?.predicate.label}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+
+            {/* 2. TAHFIDZ / HAFALAN */}
+            <section className="space-y-1">
+              <div className="flex items-baseline justify-between font-bold text-[12px]">
+                <span>2. TAHFIDZ / HAFALAN</span>
+                <span className="font-arabic text-[14px]" dir="rtl">
+                  (تحفيظ)
+                </span>
+              </div>
+              <table className="w-full border-collapse border border-black text-center text-[11.5px]">
+                <thead>
+                  <tr className="rapor-cyan-head font-bold">
+                    <th rowSpan={2} className="border border-black px-1.5 py-1 w-9">
+                      No
+                    </th>
+                    <th rowSpan={2} className="border border-black px-2 py-1 w-32">
+                      <div>Surah</div>
+                      <div className="font-arabic text-[12px]">(سورة)</div>
+                    </th>
+                    <th className="border border-black px-1.5 py-1 w-20">
+                      <div>Fashohah</div>
+                      <div className="font-arabic text-[11px]">(فصاحة)</div>
+                    </th>
+                    <th className="border border-black px-1.5 py-1 w-20">
+                      <div>Tajwid</div>
+                      <div className="font-arabic text-[11px]">(تجويد)</div>
+                    </th>
+                    <th className="border border-black px-1.5 py-1 w-22">
+                      <div>Kelancaran</div>
+                      <div className="font-arabic text-[11px]">(إتقان الحفظ)</div>
+                    </th>
+                    <th colSpan={2} className="border border-black px-1.5 py-1">
+                      Nilai
+                    </th>
+                    <th rowSpan={2} className="border border-black px-2 py-1 w-36">
+                      <div>Keterangan</div>
+                      <div className="font-arabic text-[12px]">(تقدير)</div>
+                    </th>
+                  </tr>
+                  <tr className="rapor-cyan-head font-bold">
+                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
+                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
+                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
+                    <th className="border border-black px-2 py-0.5 w-14">Angka</th>
+                    <th className="border border-black px-2 py-0.5 w-12">Huruf</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {assessment.tahfidzSurahs.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={8}
+                        className="border border-black py-2 text-slate-500 italic"
+                      >
+                        Belum ada data surah hafalan yang diinput.
+                      </td>
+                    </tr>
+                  ) : (
+                    assessment.tahfidzSurahs.map((sur, idx) => {
+                      const avg = Math.round(calculateSurahScore(sur));
+                      const pred = getPredicate(avg, db.predicateRules);
+                      return (
+                        <tr key={sur.id}>
+                          <td className="border border-black py-1 font-score">{idx + 1}</td>
+                          <td className="border border-black px-2 py-1 font-arabic text-[13px] font-bold">
+                            {sur.surahName}
+                          </td>
+                          <td className="border border-black py-1 font-score">{sur.fashohah}</td>
+                          <td className="border border-black py-1 font-score">{sur.tajwid}</td>
+                          <td className="border border-black py-1 font-score">{sur.kelancaran}</td>
+                          <td className="border border-black py-1 font-score font-bold">{avg}</td>
+                          <td className="border border-black py-1 font-bold">{pred.letter}</td>
+                          <td className="border border-black px-2 py-1 font-arabic text-[13px] font-bold">
+                            {sur.customNote?.trim() || pred.arabicLabel || pred.label}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                  <tr className="font-bold">
+                    <td colSpan={5} className="border border-black py-1 tracking-wide">
+                      RATA- RATA
+                    </td>
+                    <td className="border border-black py-1 font-score">
+                      {Math.round(tahfidzSummary?.average || 0)}
+                    </td>
+                    <td className="border border-black py-1">
+                      {tahfidzSummary?.predicate.letter}
+                    </td>
+                    <td className="border border-black px-2 py-1 font-arabic text-[13px]">
+                      {tahfidzSummary?.predicate.arabicLabel || tahfidzSummary?.predicate.label}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+
+            {/* 3. ASPEK PEMBELAJARAN AL-QUR'AN */}
+            <section className="space-y-1">
+              <div className="flex items-baseline justify-between font-bold text-[12px]">
+                <span>3. ASPEK PEMBELAJARAN AL-QUR&apos;AN</span>
+                <span className="font-arabic text-[14px]" dir="rtl">
+                  (جوانب تعليم القرآن)
+                </span>
+              </div>
+              <table className="w-full border-collapse border border-black text-center text-[11.5px]">
+                <thead>
+                  <tr className="rapor-cyan-head font-bold">
+                    <th rowSpan={2} className="border border-black px-1.5 py-1 w-9">
+                      No
+                    </th>
+                    <th rowSpan={2} className="border border-black px-3 py-1">
+                      <div>Item Penilaian</div>
+                      <div className="font-arabic text-[12px]">(عناصر التقييم)</div>
+                    </th>
+                    <th colSpan={2} className="border border-black px-2 py-1 w-28">
+                      Nilai
+                    </th>
+                    <th rowSpan={2} className="border border-black px-2 py-1 w-40">
+                      <div>Keterangan</div>
+                      <div className="font-arabic text-[12px]">(تقدير)</div>
+                    </th>
+                  </tr>
+                  <tr className="rapor-cyan-head font-bold">
+                    <th className="border border-black px-2 py-0.5 w-14">Angka</th>
+                    <th className="border border-black px-2 py-0.5 w-14">Huruf</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {aspekRubrics.map((rub, idx) => {
+                    const entry = assessment.aspekScores.find((s) => s.rubricId === rub.id);
+                    const isNA = Boolean(entry?.notApplicable);
+                    const val = entry?.score ?? 0;
+                    const pred = getPredicate(val, db.predicateRules);
+                    return (
+                      <tr key={rub.id}>
+                        <td className="border border-black py-1 font-score">{idx + 1}</td>
+                        <td className="border border-black px-3 py-1 text-left">
+                          <div className="flex items-center justify-between gap-2">
+                            <span>{rub.name}</span>
+                            {rub.arabicName && (
+                              <span className="font-arabic text-[13px]" dir="rtl">
+                                ({rub.arabicName})
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="border border-black py-1 font-score font-semibold">
+                          {isNA ? '' : val}
+                        </td>
+                        <td className="border border-black py-1 font-bold">
+                          {isNA ? '' : pred.letter}
+                        </td>
+                        <td className="border border-black px-2 py-1">
+                          {isNA ? (
+                            <span className="text-[11px]">
+                              {entry?.customNote?.trim() || rub.defaultNote || '—'}
+                            </span>
+                          ) : (
+                            <span className="font-arabic text-[13px] font-bold">
+                              {entry?.customNote?.trim() || pred.arabicLabel || pred.label}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="font-bold">
+                    <td colSpan={2} className="border border-black py-1">
+                      Jumlah
+                    </td>
+                    <td className="border border-black py-1 font-score">
+                      {aspekSummary?.total || 0}
+                    </td>
+                    <td className="border border-black py-1" />
+                    <td className="border border-black py-1" />
+                  </tr>
+                  <tr className="font-bold">
+                    <td colSpan={2} className="border border-black py-1">
+                      Rata-rata
+                    </td>
+                    <td className="border border-black py-1 font-score">
+                      {Math.round(aspekSummary?.average || 0)}
+                    </td>
+                    <td className="border border-black py-1">
+                      {aspekSummary?.predicate.letter}
+                    </td>
+                    <td className="border border-black px-2 py-1 font-arabic text-[13px]">
+                      {aspekSummary?.predicate.arabicLabel || aspekSummary?.predicate.label}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+
+            {/* 4. CATATAN PEMBELAJARAN AL-QUR'AN */}
+            <section className="space-y-1">
+              <div className="flex items-baseline justify-between font-bold text-[12px]">
+                <span>4. CATATAN PEMBELAJARAN AL-QUR&apos;AN</span>
+                <span className="font-arabic text-[14px]" dir="rtl">
+                  (ملاحظات تعليم القرآن)
+                </span>
+              </div>
+              <div className="border border-black">
+                <div className="grid grid-cols-2 border-b border-black font-bold text-center text-[11.5px]">
+                  <div className="py-1 border-r border-black">Bacaan Wafa :</div>
+                  <div className="py-1">Hafalan :</div>
+                </div>
+                <div className="grid grid-cols-2 border-b border-black text-[11.5px]">
+                  <div className="p-2 border-r border-black space-y-1.5">
+                    <div className="grid grid-cols-[62px_10px_1fr] items-start">
+                      <span className="font-bold">Target</span>
+                      <span>:</span>
+                      <span>{assessment.notes.wafaTarget || '—'}</span>
+                    </div>
+                    <div className="grid grid-cols-[62px_10px_1fr] items-start">
+                      <span className="font-bold">Capaian</span>
+                      <span>:</span>
+                      <span>{assessment.notes.wafaAchievement || '—'}</span>
+                    </div>
+                  </div>
+                  <div className="p-2 space-y-1.5">
+                    <div className="grid grid-cols-[62px_10px_1fr] items-start">
+                      <span className="font-bold">Target</span>
+                      <span>:</span>
+                      <span>{assessment.notes.hafalanTarget || '—'}</span>
+                    </div>
+                    <div className="grid grid-cols-[62px_10px_1fr] items-start">
+                      <span className="font-bold">Capaian</span>
+                      <span>:</span>
+                      <span>{assessment.notes.hafalanAchievement || '—'}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="px-4 py-2 text-center italic text-[11.5px]">
+                  {assessment.notes.closingNote ||
+                    'Alhamdulillah, ananda telah berusaha dengan baik. Semoga Allah mudahkan pencapaian target berikutnya. Barakallahu fiik.'}
+                </div>
+              </div>
+            </section>
+
+            {/* TANDA TANGAN 3 KOLOM (TTD Kepsek & Pengajar Opsional) */}
+            <footer className="pt-3 grid grid-cols-3 gap-4 text-[11.5px]">
+              {/* Kolom 1: Kepala Satuan Pendidikan */}
+              <div className="flex flex-col justify-between min-h-[126px]">
+                <div className="leading-tight font-bold">
+                  <p>
+                    {db.settings.city}, {db.settings.reportDate}
+                  </p>
+                  <p>Mengetahui:</p>
+                  <p>{db.settings.principalTitle || 'Kepala Satuan Pendidikan'}</p>
+                  <p>{db.settings.schoolName}</p>
+                </div>
+
+                <div className="h-14 flex items-center justify-start my-1">
+                  {db.settings.showPrincipalSignature && activePrincipalSignature && (
+                    <img
+                      src={activePrincipalSignature}
+                      alt="Tanda Tangan Kepala Sekolah"
+                      className="max-h-14 max-w-[140px] object-contain mix-blend-multiply"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <p className="font-bold underline">{db.settings.principalName}</p>
+                  {db.settings.principalNip && (
+                    <p className="text-[10.5px] font-score">{db.settings.principalNip}</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Kolom 2: Pengajar Al-Qur'an */}
+              <div className="flex flex-col justify-between text-center min-h-[126px]">
+                <div className="leading-tight font-bold pt-6">
+                  <p>Pengajar Al-Qur&apos;an</p>
+                </div>
+
+                <div className="h-14 flex items-center justify-center my-1">
+                  {db.settings.showTeacherSignature && activeTeacherSignature && (
+                    <img
+                      src={activeTeacherSignature}
+                      alt="Tanda Tangan Pengajar"
+                      className="max-h-14 max-w-[140px] object-contain mix-blend-multiply"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <p className="font-bold underline">{teacher?.name || assessment.updatedBy}</p>
+                </div>
+              </div>
+
+              {/* Kolom 3: Orang Tua/Wali Murid */}
+              <div className="flex flex-col justify-between text-center min-h-[126px]">
+                <div className="leading-tight font-bold pt-6">
+                  <p>Orang Tua/Wali Murid</p>
+                </div>
+
+                <div className="h-14 my-1" />
+
+                <div>
+                  <p className="font-bold tracking-wider">_________________________</p>
+                </div>
+              </div>
+            </footer>
+          </article>
+        </div>
       )}
     </div>
   );

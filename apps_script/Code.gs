@@ -137,6 +137,10 @@ function doPost(e) {
 /**
  * Jalankan fungsi ini 1 kali dari editor Apps Script untuk membuat 3 sheet awal.
  */
+function setupDatabase() {
+  return setupDatabaseManual();
+}
+
 function setupDatabaseManual() {
   var result = handleInitDatabase_();
   Logger.log(JSON.stringify(result));
@@ -238,7 +242,10 @@ function handleSaveTeacher_(payload) {
       mapel: 'BTHQ',
       gender: '',
       aktif: Boolean(teacher.active),
-      extraJson: JSON.stringify({ createdAt: teacher.createdAt || new Date().toISOString() }),
+      extraJson: JSON.stringify({
+        createdAt: teacher.createdAt || new Date().toISOString(),
+        signatureUrl: String(teacher.signatureUrl || '')
+      }),
       diperbarui: new Date().toISOString()
     };
 
@@ -514,10 +521,11 @@ function handleArchiveReportPdf_(payload) {
 
     var wrappedHtml =
       '<!doctype html><html><head><meta charset="utf-8"><style>' +
-      'body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;font-size:11px;line-height:1.45;}' +
-      'table{width:100%;border-collapse:collapse;margin:8px 0;}' +
-      'th,td{border:1px solid #94a3b8;padding:5px 7px;}' +
-      'th{background:#0c4a6e;color:#ffffff;text-align:left;}' +
+      'body{font-family:Arial,Helvetica,sans-serif;color:#000000;font-size:11px;line-height:1.4;}' +
+      'table{width:100%;border-collapse:collapse;margin:6px 0;}' +
+      'th,td{border:1px solid #000000;padding:4px 6px;}' +
+      'th{background:#a5f3fc;color:#000000;text-align:center;font-weight:bold;}' +
+      'img{max-height:64px;object-fit:contain;}' +
       '</style></head><body>' +
       String(payload.htmlContent || '<p>Rapor BTHQ</p>') +
       '</body></html>';
@@ -738,27 +746,25 @@ function readFullDatabase_(ss) {
       }
     }
 
-    if (teachers.length > 0) out.teachers = teachers;
-    if (groups.length > 0) out.groups = groups;
-    if (students.length > 0) out.students = students;
+    out.teachers = teachers;
+    out.groups = groups;
+    out.students = students;
   }
 
   if (nilaiSheet) {
     var nRows = readRowsAsObjects_(nilaiSheet);
-    if (nRows.length > 0) {
-      var asmMap = {};
-      for (var n = 0; n < nRows.length; n++) {
-        var nr = nRows[n];
-        var sid = String(nr.studentId || '');
-        if (!sid) continue;
-        var parsed = safeJsonParse_(nr.detailJson, null);
-        if (parsed) {
-          if (nr.linkArsipPdf) parsed.driveArchiveUrl = String(nr.linkArsipPdf);
-          asmMap[sid] = parsed;
-        }
+    var asmMap = {};
+    for (var n = 0; n < nRows.length; n++) {
+      var nr = nRows[n];
+      var sid = String(nr.studentId || '');
+      if (!sid) continue;
+      var parsed = safeJsonParse_(nr.detailJson, null);
+      if (parsed) {
+        if (nr.linkArsipPdf) parsed.driveArchiveUrl = String(nr.linkArsipPdf);
+        asmMap[sid] = parsed;
       }
-      out.assessments = asmMap;
     }
+    out.assessments = asmMap;
   }
 
   return out;
@@ -773,6 +779,7 @@ function rowToTeacher_(r) {
     role: String(r.peran) === 'superadmin' ? 'superadmin' : 'guru',
     halaqah: String(r.kelas || ''),
     active: toBool_(r.aktif),
+    signatureUrl: String(extra.signatureUrl || ''),
     createdAt: String(extra.createdAt || '')
   };
 }
