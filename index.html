@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>BTHQ Smart Grade — Sistem Penilaian &amp; Rapor BTHQ</title>
+    <meta
+      name="description"
+      content="Sistem Penilaian &amp; Rapor Mata Pelajaran BTHQ (Baca Tulis Hafal Al-Qur'an) berbasis PWA dengan integrasi Google Sheets &amp; Google Drive."
+    />
+
+    <!-- PWA & Mobile Meta -->
+    <meta name="theme-color" content="#0284c7" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="BTHQ Grade" />
+
+    <!-- Favicon & Apple Touch Icon -->
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="icon" type="image/png" sizes="64x64" href="./favicon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+
+    <!-- Open Graph / WhatsApp Large Link Preview -->
+    <!-- Catatan Deploy: Ganti og:url dan og:image dengan URL absolut domain GitHub Pages / domain kustom Anda agar WhatsApp selalu memuat gambar besar 1200x630 -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="BTHQ Smart Grade" />
+    <meta property="og:title" content="BTHQ Smart Grade — Sistem Penilaian &amp; Rapor BTHQ" />
+    <meta
+      property="og:description"
+      content="Aplikasi penilaian Tilawah, Tahfidz, Aspek Pembelajaran Al-Qur'an, dan cetak Rapor BTHQ terintegrasi Google Sheets &amp; Drive."
+    />
+    <meta property="og:url" content="./" />
+    <meta property="og:image" content="./og-preview.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="BTHQ Smart Grade — Sistem Penilaian dan Rapor BTHQ" />
+
+    <!-- Twitter / X Large Preview Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="BTHQ Smart Grade — Sistem Penilaian &amp; Rapor BTHQ" />
+    <meta
+      name="twitter:description"
+      content="Aplikasi penilaian Tilawah, Tahfidz, Aspek Pembelajaran Al-Qur'an, dan cetak Rapor BTHQ terintegrasi Google Sheets &amp; Drive."
+    />
+    <meta name="twitter:image" content="./og-preview.png" />
+
+    <!-- Google Fonts: Plus Jakarta Sans (Display & Body) + JetBrains Mono (Tabular Scores) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="antialiased selection:bg-cyan-500/25 selection:text-sky-900 dark:selection:text-cyan-100">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

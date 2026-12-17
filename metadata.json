@@ -1,0 +1,6 @@
+{
+  "name": "BTHQ Smart Grade",
+  "description": "Sistem Penilaian & Rapor Mata Pelajaran BTHQ (Baca Tulis Hafal Al-Qur'an) modern berbasis PWA dengan integrasi Google Sheets & Google Drive.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

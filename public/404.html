@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mengalihkan — BTHQ Smart Grade</title>
+    <script>
+      (function () {
+        var loc = window.location;
+        var base = loc.pathname.replace(/\/[^/]*$/, '/');
+        var hashRoute = loc.hash && loc.hash.startsWith('#/') ? loc.hash : '#/';
+        loc.replace(loc.origin + base + hashRoute);
+      })();
+    </script>
+  </head>
+  <body style="font-family: system-ui, sans-serif; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; background:#08172e; color:#e0f2fe;">
+    <p>Mengalihkan ke BTHQ Smart Grade…</p>
+  </body>
+</html>
