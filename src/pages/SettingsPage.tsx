@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Building2,
+  Calendar,
   Check,
   CloudUpload,
   Code2,
@@ -8,6 +10,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  FileSignature,
   FolderSync,
   HardDriveDownload,
   Image,
@@ -16,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Sliders,
   Trash2,
   Upload,
   UserCheck,
@@ -29,12 +33,26 @@ import {
   DEFAULT_BACKUP_MAX_FILES,
   DEFAULT_RAPOR_LAYOUT,
   INDO_FONT_OPTIONS,
+  normalizeRaporLayout,
+  resolveArabicFontCss,
+  resolveIndoFontCss,
 } from '../data/seedData';
-import { DriveFolderConfig, RaporLayoutSettings, RaporPaperSize, SchoolSettings } from '../types/bthq';
-import { clampScore } from '../utils/formatters';
+import {
+  DriveFolderConfig,
+  RaporLayoutSettings,
+  RaporPaperSize,
+  SchoolSettings,
+} from '../types/bthq';
+import {
+  clampScore,
+  formatIndonesianDateFromIso,
+  formatPersonName,
+  parseIndonesianDateToIso,
+} from '../utils/formatters';
 import { OnOffLabelToggle, SegmentedRadio } from '../components/ui/Toggles';
 import { StripedProgressBar } from '../components/ui/Loaders';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { ColorPickerPanel } from '../components/ui/ColorPickerPanel';
 import { TeacherManagerPanel } from '../components/teachers/TeacherManagerPanel';
 
 type SettingsTab =
@@ -46,19 +64,29 @@ type SettingsTab =
   | 'connection'
   | 'codegs';
 
-const SETTINGS_TABS: Array<{
+const SUPERADMIN_TABS: Array<{
   id: SettingsTab;
   label: string;
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'identity', label: '1. Identitas & TTD', shortLabel: 'Identitas', icon: Building2 },
+  { id: 'identity', label: '1. Identitas & TTD', shortLabel: 'Identitas & TTD', icon: Building2 },
   { id: 'raporLayout', label: '2. Layout & Font Rapor', shortLabel: 'Layout Rapor', icon: Printer },
   { id: 'teachers', label: '3. Kelola Guru', shortLabel: 'Guru', icon: UserCheck },
   { id: 'branding', label: '4. Logo & WA', shortLabel: 'Logo & WA', icon: Image },
   { id: 'drive', label: '5. Drive & Backup', shortLabel: 'Drive & Backup', icon: FolderSync },
   { id: 'connection', label: '6. Koneksi Sheet', shortLabel: 'Koneksi', icon: Database },
   { id: 'codegs', label: '7. Kode Code.gs', shortLabel: 'Code.gs', icon: Code2 },
+];
+
+const GURU_TABS: Array<{
+  id: SettingsTab;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'identity', label: '1. TTD, Tanggal & KKM', shortLabel: 'TTD & KKM', icon: FileSignature },
+  { id: 'raporLayout', label: '2. Layout & Font Rapor', shortLabel: 'Layout & Font', icon: Printer },
 ];
 
 function extractDriveId(input: string): string {
@@ -76,8 +104,10 @@ function clampNumber(val: string | number, min: number, max: number, fallback: n
 export const SettingsPage: React.FC = () => {
   const {
     db,
+    currentUser,
     effectiveGasUrl,
     saveSchoolSettings,
+    upsertTeacher,
     syncDriveFolders,
     initRemoteSheets,
     refreshFromRemote,
@@ -86,12 +116,22 @@ export const SettingsPage: React.FC = () => {
     showToast,
   } = useApp();
 
+  const isSuperadmin = currentUser?.role === 'superadmin';
+  const teacherNameMode = db.settings.teacherNameCaseMode || 'PROPER';
   const globalGasUrl = getGlobalGasUrl();
 
+  const availableTabs = isSuperadmin ? SUPERADMIN_TABS : GURU_TABS;
   const [activeTab, setActiveTab] = useState<SettingsTab>('identity');
+
+  // Ensure guru never ends up on a superadmin-only tab
+  const effectiveTab: SettingsTab =
+    !isSuperadmin && activeTab !== 'identity' && activeTab !== 'raporLayout'
+      ? 'identity'
+      : activeTab;
+
   const [form, setForm] = useState<SchoolSettings>(() => ({
     ...db.settings,
-    raporLayout: { ...DEFAULT_RAPOR_LAYOUT, ...(db.settings.raporLayout || {}) },
+    raporLayout: normalizeRaporLayout(db.settings.raporLayout),
     backupFolderId: db.settings.backupFolderId || DEFAULT_BACKUP_FOLDER_ID,
     backupMaxFiles: db.settings.backupMaxFiles || DEFAULT_BACKUP_MAX_FILES,
   }));
@@ -99,10 +139,50 @@ export const SettingsPage: React.FC = () => {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
 
+  // Daftar guru untuk pemilihan TTD per-guru
+  const guruList = useMemo(
+    () => db.teachers.filter((t) => t.role !== 'superadmin'),
+    [db.teachers]
+  );
+
+  // Untuk Guru: otomatis profil dirinya sendiri. Untuk Superadmin: wajib pilih guru mana yang TTD-nya diatur!
+  const ownTeacher = useMemo(() => {
+    if (isSuperadmin || !currentUser) return undefined;
+    return db.teachers.find((t) => t.id === currentUser.id) || currentUser;
+  }, [db.teachers, currentUser, isSuperadmin]);
+
+  const [selectedTtdTeacherId, setSelectedTtdTeacherId] = useState<string>(() =>
+    isSuperadmin ? guruList[0]?.id || '' : currentUser?.id || ''
+  );
+
+  useEffect(() => {
+    if (!isSuperadmin && currentUser?.id) {
+      setSelectedTtdTeacherId(currentUser.id);
+    } else if (isSuperadmin && !guruList.some((g) => g.id === selectedTtdTeacherId)) {
+      setSelectedTtdTeacherId(guruList[0]?.id || '');
+    }
+  }, [isSuperadmin, currentUser?.id, guruList, selectedTtdTeacherId]);
+
+  const targetTeacherForTtd = isSuperadmin
+    ? guruList.find((g) => g.id === selectedTtdTeacherId)
+    : ownTeacher;
+
+  // Tanggal rapor pribadi guru (untuk halaman Pengaturan Guru)
+  const [guruReportDate, setGuruReportDate] = useState<string>(
+    () => ownTeacher?.reportDate?.trim() || db.settings.reportDate || ''
+  );
+  const [dateSaved, setDateSaved] = useState(false);
+
+  useEffect(() => {
+    if (ownTeacher) {
+      setGuruReportDate(ownTeacher.reportDate?.trim() || db.settings.reportDate || '');
+    }
+  }, [ownTeacher?.reportDate, ownTeacher?.id, db.settings.reportDate]);
+
   // Confirm Dialog state for every delete action
   const [pendingDelete, setPendingDelete] = useState<
     | { type: 'kepsek_ttd' }
-    | { type: 'guru_ttd' }
+    | { type: 'teacher_ttd'; teacherId: string; teacherName: string }
     | { type: 'drive_folder'; id: string; label: string }
     | null
   >(null);
@@ -110,24 +190,22 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     setForm((prev) => ({
       ...db.settings,
-      raporLayout: { ...DEFAULT_RAPOR_LAYOUT, ...(db.settings.raporLayout || {}) },
+      raporLayout: normalizeRaporLayout(db.settings.raporLayout),
       backupFolderId: db.settings.backupFolderId || DEFAULT_BACKUP_FOLDER_ID,
       backupMaxFiles: db.settings.backupMaxFiles || DEFAULT_BACKUP_MAX_FILES,
       gasWebAppUrlOverride: prev.gasWebAppUrlOverride || db.settings.gasWebAppUrlOverride,
     }));
   }, [db.settings]);
 
-  const layout: RaporLayoutSettings = {
-    ...DEFAULT_RAPOR_LAYOUT,
-    ...(form.raporLayout || {}),
-  };
+  const layout: RaporLayoutSettings = normalizeRaporLayout(form.raporLayout);
+  const previewIndoCss = resolveIndoFontCss(layout.indoFontFamily);
+  const previewArabicCss = resolveArabicFontCss(layout.arabicFontFamily);
 
   const updateLayout = (patch: Partial<RaporLayoutSettings>) => {
     setForm((prev) => ({
       ...prev,
       raporLayout: {
-        ...DEFAULT_RAPOR_LAYOUT,
-        ...(prev.raporLayout || {}),
+        ...normalizeRaporLayout(prev.raporLayout),
         ...patch,
       },
     }));
@@ -143,51 +221,119 @@ export const SettingsPage: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
-  const handleUploadAsset = (
+  const handleUploadSchoolAsset = (
     e: React.ChangeEvent<HTMLInputElement>,
-    field:
-      | 'logoUrl'
-      | 'faviconUrl'
-      | 'ogImageUrl'
-      | 'principalSignatureUrl'
-      | 'defaultTeacherSignatureUrl',
+    field: 'logoUrl' | 'faviconUrl' | 'ogImageUrl' | 'principalSignatureUrl',
     label: string
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setProgress({ pct: 35, label: `Memuat ${label}…` });
     readFileAsDataUrl(file, (url) => {
-      setForm((prev) => ({
-        ...prev,
-        [field]: url,
-        ...(field === 'principalSignatureUrl' ? { showPrincipalSignature: true } : {}),
-        ...(field === 'defaultTeacherSignatureUrl' ? { showTeacherSignature: true } : {}),
-      }));
-      setProgress({ pct: 100, label: `${label} siap disimpan` });
+      if (field === 'principalSignatureUrl') {
+        const nextSettings: SchoolSettings = {
+          ...form,
+          principalSignatureUrl: url,
+          showPrincipalSignature: true,
+        };
+        setForm(nextSettings);
+        void saveSchoolSettings(nextSettings);
+        showToast(
+          'success',
+          'TTD Kepala Sekolah tersimpan dan langsung dipakai bersama di seluruh akun guru.'
+        );
+      } else {
+        setForm((prev) => ({
+          ...prev,
+          [field]: url,
+        }));
+      }
+      setProgress({ pct: 100, label: `${label} siap` });
       window.setTimeout(() => setProgress(null), 350);
     });
     e.target.value = '';
   };
 
+  const handleUploadTeacherTtd = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!targetTeacherForTtd) {
+      showToast('info', 'Pilih guru terlebih dahulu sebelum mengunggah tanda tangan.');
+      e.target.value = '';
+      return;
+    }
+    setProgress({ pct: 40, label: `Menyimpan TTD ${formatPersonName(targetTeacherForTtd.name, teacherNameMode)}…` });
+    readFileAsDataUrl(file, async (url) => {
+      try {
+        await upsertTeacher({ ...targetTeacherForTtd, signatureUrl: url });
+        if (!form.showTeacherSignature) {
+          const nextSettings = { ...form, showTeacherSignature: true };
+          setForm(nextSettings);
+          await saveSchoolSettings(nextSettings);
+        }
+      } finally {
+        setProgress({ pct: 100, label: 'TTD Guru tersimpan' });
+        window.setTimeout(() => setProgress(null), 320);
+      }
+    });
+    e.target.value = '';
+  };
+
+  const handleSaveGuruReportDate = () => {
+    if (!ownTeacher) return;
+    void upsertTeacher({ ...ownTeacher, reportDate: guruReportDate.trim() });
+    setDateSaved(true);
+    window.setTimeout(() => setDateSaved(false), 1500);
+  };
+
   const handleSave = () => {
-    if (!form.schoolName.trim()) {
+    if (isSuperadmin && !form.schoolName.trim()) {
       showToast('error', 'Nama sekolah tidak boleh kosong.');
       setActiveTab('identity');
       return;
     }
     const safeMax = Math.max(50, Math.min(100, Math.round(form.tilawahBenchmark) || 95));
     const safeKkm = Math.min(safeMax, clampScore(form.kkm, safeMax));
-    void saveSchoolSettings({
-      ...form,
-      tilawahBenchmark: safeMax,
-      kkm: safeKkm,
-      rootDriveFolderId: extractDriveId(form.rootDriveFolderId),
-      backupFolderId: extractDriveId(form.backupFolderId || DEFAULT_BACKUP_FOLDER_ID),
-      backupMaxFiles: Math.round(
-        clampNumber(form.backupMaxFiles ?? DEFAULT_BACKUP_MAX_FILES, 10, 200, DEFAULT_BACKUP_MAX_FILES)
-      ),
-      raporLayout: layout,
-    });
+
+    if (!isSuperadmin) {
+      // Guru hanya memperbarui pengaturan rapor, KKM, batas nilai maksimal, dan TTD bersama
+      void saveSchoolSettings({
+        ...db.settings,
+        kkm: safeKkm,
+        tilawahBenchmark: safeMax,
+        showPrincipalSignature: form.showPrincipalSignature,
+        showTeacherSignature: form.showTeacherSignature,
+        principalSignatureUrl: form.principalSignatureUrl,
+        raporLayout: {
+          ...layout,
+          indoFontSizePt: layout.tableBodyFontSizePt,
+        },
+      });
+      if (ownTeacher && guruReportDate.trim() !== (ownTeacher.reportDate || '').trim()) {
+        void upsertTeacher({ ...ownTeacher, reportDate: guruReportDate.trim() });
+      }
+    } else {
+      void saveSchoolSettings({
+        ...form,
+        tilawahBenchmark: safeMax,
+        kkm: safeKkm,
+        rootDriveFolderId: extractDriveId(form.rootDriveFolderId),
+        backupFolderId: extractDriveId(form.backupFolderId || DEFAULT_BACKUP_FOLDER_ID),
+        backupMaxFiles: Math.round(
+          clampNumber(
+            form.backupMaxFiles ?? DEFAULT_BACKUP_MAX_FILES,
+            10,
+            200,
+            DEFAULT_BACKUP_MAX_FILES
+          )
+        ),
+        raporLayout: {
+          ...layout,
+          indoFontSizePt: layout.tableBodyFontSizePt,
+        },
+      });
+    }
+
     setJustSaved(true);
     window.setTimeout(() => setJustSaved(false), 1600);
   };
@@ -217,17 +363,18 @@ export const SettingsPage: React.FC = () => {
   const executeConfirmedDelete = () => {
     if (!pendingDelete) return;
     if (pendingDelete.type === 'kepsek_ttd') {
-      setForm((prev) => ({
-        ...prev,
+      const next = {
+        ...form,
         principalSignatureUrl: '',
         showPrincipalSignature: false,
-      }));
-    } else if (pendingDelete.type === 'guru_ttd') {
-      setForm((prev) => ({
-        ...prev,
-        defaultTeacherSignatureUrl: '',
-        showTeacherSignature: false,
-      }));
+      };
+      setForm(next);
+      void saveSchoolSettings(next);
+    } else if (pendingDelete.type === 'teacher_ttd') {
+      const target = db.teachers.find((t) => t.id === pendingDelete.teacherId);
+      if (target) {
+        void upsertTeacher({ ...target, signatureUrl: '' });
+      }
     } else if (pendingDelete.type === 'drive_folder') {
       setForm((prev) => ({
         ...prev,
@@ -332,7 +479,7 @@ export const SettingsPage: React.FC = () => {
     showToast('success', 'File Code.gs berhasil diunduh.');
   };
 
-  const showSaveSchoolBtn = activeTab !== 'teachers' && activeTab !== 'codegs';
+  const showSaveSchoolBtn = effectiveTab !== 'teachers' && effectiveTab !== 'codegs';
   const cleanBackupFolderId = extractDriveId(form.backupFolderId || DEFAULT_BACKUP_FOLDER_ID);
 
   return (
@@ -340,10 +487,12 @@ export const SettingsPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-0.5">
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-sky-50">
-            Pengaturan Superadmin
+            {isSuperadmin ? 'Pengaturan Sekolah & Admin' : 'Pengaturan Rapor & Tanda Tangan'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-sky-200/80">
-            Atur identitas sekolah, layout &amp; font cetak rapor, akun guru, Drive, Auto-Backup, dan Code.gs.
+            {isSuperadmin
+              ? 'Atur identitas sekolah, TTD Kepala Sekolah & per-guru, ukuran font & kertas rapor, akun guru, Drive, dan Code.gs.'
+              : 'Atur tanda tangan pribadi Anda, TTD Kepala Sekolah bersama, tanggal rapor, KKM, batas nilai maksimal, serta tampilan cetak rapor.'}
           </p>
         </div>
 
@@ -365,154 +514,244 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* 7 Compact Tabs */}
-      <div className="prism-glass rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
-        {SETTINGS_TABS.map((tab) => {
+      {/* Role-aware Tabs */}
+      <div
+        className={`prism-glass rounded-2xl p-1.5 grid gap-1.5 ${
+          isSuperadmin
+            ? 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-7'
+            : 'grid-cols-2 max-w-xl'
+        }`}
+      >
+        {availableTabs.map((tab) => {
           const Icon = tab.icon;
-          const active = activeTab === tab.id;
+          const active = effectiveTab === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center justify-center gap-1.5 h-10 rounded-xl px-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 h-10 rounded-xl px-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                 active
                   ? 'prism-cta text-white shadow-sm'
                   : 'text-slate-600 dark:text-sky-200/80 hover:bg-sky-100/70 dark:hover:bg-sky-900/40'
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" />
-              <span className="hidden 2xl:inline truncate">{tab.label}</span>
-              <span className="2xl:hidden truncate">{tab.shortLabel}</span>
+              <span className={isSuperadmin ? 'hidden 2xl:inline truncate' : 'truncate'}>
+                {tab.label}
+              </span>
+              {isSuperadmin && <span className="2xl:hidden truncate">{tab.shortLabel}</span>}
             </button>
           );
         })}
       </div>
 
-      {/* TAB 1: IDENTITAS SEKOLAH, KOP ARAB & TTD OPSIONAL (TANPA NIY) */}
-      {activeTab === 'identity' && (
+      {/* Active Tab Content with Smooth Transition */}
+      <div key={effectiveTab} className="animate-tab-enter">
+      {/* TAB 1: IDENTITAS & TTD (SUPERADMIN) ATAU TTD, TANGGAL & KKM (GURU) */}
+      {effectiveTab === 'identity' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                Nama Sekolah (Kop Kiri Indonesia)
-              </label>
-              <input
-                type="text"
-                required
-                value={form.schoolName}
-                onChange={(e) => setForm({ ...form, schoolName: e.target.value })}
-                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                Nama Sekolah Bahasa Arab (Kop Kanan Rapor)
-              </label>
-              <input
-                type="text"
-                dir="rtl"
-                value={form.arabicSchoolName}
-                onChange={(e) => setForm({ ...form, arabicSchoolName: e.target.value })}
-                className="prism-control font-arabic w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-base font-bold text-slate-900 dark:text-sky-50"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                Nama Kepala Satuan Pendidikan
-              </label>
-              <input
-                type="text"
-                value={form.principalName}
-                onChange={(e) => setForm({ ...form, principalName: e.target.value })}
-                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                Jabatan Kepala Sekolah di Rapor
-              </label>
-              <input
-                type="text"
-                value={form.principalTitle}
-                onChange={(e) => setForm({ ...form, principalTitle: e.target.value })}
-                placeholder="Kepala Satuan Pendidikan"
-                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:col-span-2 items-end">
+          {/* Identitas Sekolah — khusus Superadmin */}
+          {isSuperadmin && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                  Tahun Pelajaran
+                  Nama Sekolah (Kop Kiri Indonesia)
                 </label>
                 <input
                   type="text"
-                  value={form.academicYear}
-                  onChange={(e) => setForm({ ...form, academicYear: e.target.value })}
-                  placeholder="2026 - 2027"
-                  className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm text-slate-900 dark:text-sky-50"
+                  required
+                  value={form.schoolName}
+                  onChange={(e) => setForm({ ...form, schoolName: e.target.value })}
+                  className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
                 />
               </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                  Tahun Pelajaran (Arab)
+                  Nama Sekolah Bahasa Arab (Kop Kanan Rapor)
                 </label>
                 <input
                   type="text"
                   dir="rtl"
-                  value={form.arabicAcademicYear}
-                  onChange={(e) => setForm({ ...form, arabicAcademicYear: e.target.value })}
-                  placeholder="٢٠٢٦ - ٢٠٢٧"
-                  className="prism-control font-arabic w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-base font-bold text-slate-900 dark:text-sky-50"
+                  value={form.arabicSchoolName}
+                  onChange={(e) => setForm({ ...form, arabicSchoolName: e.target.value })}
+                  className="prism-control font-arabic w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-base font-bold text-slate-900 dark:text-sky-50"
                 />
               </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                  Semester Default Sekolah
+                  Nama Kepala Satuan Pendidikan
                 </label>
-                <SegmentedRadio<'Ganjil' | 'Genap'>
-                  value={form.semester}
-                  onChange={(val) => setForm({ ...form, semester: val })}
-                  ariaLabel="Pilih Semester Default"
-                  options={[
-                    { value: 'Ganjil', label: 'Sem 1 (Ganjil)' },
-                    { value: 'Genap', label: 'Sem 2 (Genap)' },
-                  ]}
+                <input
+                  type="text"
+                  value={form.principalName}
+                  onChange={(e) => setForm({ ...form, principalName: e.target.value })}
+                  className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                  Jabatan Kepala Sekolah di Rapor
+                </label>
+                <input
+                  type="text"
+                  value={form.principalTitle}
+                  onChange={(e) => setForm({ ...form, principalTitle: e.target.value })}
+                  placeholder="Kepala Satuan Pendidikan"
+                  className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:col-span-2 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                    Tahun Pelajaran
+                  </label>
+                  <input
+                    type="text"
+                    value={form.academicYear}
+                    onChange={(e) => setForm({ ...form, academicYear: e.target.value })}
+                    placeholder="2026 - 2027"
+                    className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm text-slate-900 dark:text-sky-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                    Tahun Pelajaran (Arab)
+                  </label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={form.arabicAcademicYear}
+                    onChange={(e) => setForm({ ...form, arabicAcademicYear: e.target.value })}
+                    placeholder="٢٠٢٦ - ٢٠٢٧"
+                    className="prism-control font-arabic w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-base font-bold text-slate-900 dark:text-sky-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                    Semester Bawaan Sekolah
+                  </label>
+                  <SegmentedRadio<'Ganjil' | 'Genap'>
+                    value={form.semester}
+                    onChange={(val) => setForm({ ...form, semester: val })}
+                    ariaLabel="Pilih Semester Bawaan"
+                    options={[
+                      { value: 'Ganjil', label: 'Sem 1 (Ganjil)' },
+                      { value: 'Genap', label: 'Sem 2 (Genap)' },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 md:col-span-2 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                    Kota Rapor
+                  </label>
+                  <input
+                    type="text"
+                    value={form.city}
+                    onChange={(e) => setForm({ ...form, city: e.target.value })}
+                    className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm text-slate-900 dark:text-sky-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                    Tanggal Rapor Bawaan
+                  </label>
+                  <input
+                    type="text"
+                    value={form.reportDate}
+                    onChange={(e) => setForm({ ...form, reportDate: e.target.value })}
+                    placeholder="18 Desember 2026"
+                    className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm text-slate-900 dark:text-sky-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                    KKM (0–{form.tilawahBenchmark || 95})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={form.tilawahBenchmark || 95}
+                    value={form.kkm}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        kkm: clampScore(e.target.value, form.tilawahBenchmark || 95),
+                      })
+                    }
+                    className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                    Nilai Maksimal (Standar 95)
+                  </label>
+                  <input
+                    type="number"
+                    min={50}
+                    max={100}
+                    value={form.tilawahBenchmark}
+                    onChange={(e) =>
+                      setForm({ ...form, tilawahBenchmark: clampScore(e.target.value, 100) })
+                    }
+                    className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
+                  />
+                </div>
               </div>
             </div>
+          )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 md:col-span-2 items-end">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                  Kota Rapor
+          {/* Pengaturan Tanggal Rapor & KKM khusus Guru */}
+          {!isSuperadmin && (
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+              <div className="md:col-span-6">
+                <label
+                  htmlFor="guru-report-date"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5"
+                >
+                  <Calendar className="h-3.5 w-3.5 text-sky-600 dark:text-cyan-400" />
+                  <span>Tanggal Rapor Pilihan Anda ({db.settings.city})</span>
                 </label>
-                <input
-                  type="text"
-                  value={form.city}
-                  onChange={(e) => setForm({ ...form, city: e.target.value })}
-                  className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm text-slate-900 dark:text-sky-50"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    id="guru-report-date"
+                    type="text"
+                    value={guruReportDate}
+                    onChange={(e) => setGuruReportDate(e.target.value)}
+                    placeholder="Contoh: 18 Desember 2026"
+                    className="prism-control flex-1 min-w-0 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm font-semibold text-slate-900 dark:text-sky-50"
+                  />
+                  <input
+                    type="date"
+                    aria-label="Pilih tanggal rapor dari kalender"
+                    value={parseIndonesianDateToIso(guruReportDate)}
+                    onChange={(e) => {
+                      const formatted = formatIndonesianDateFromIso(e.target.value);
+                      if (formatted) setGuruReportDate(formatted);
+                    }}
+                    className="prism-control w-11 shrink-0 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 text-xs cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveGuruReportDate}
+                    className="inline-flex items-center gap-1 h-11 shrink-0 rounded-xl border border-sky-300/80 dark:border-cyan-700/60 bg-sky-50/90 dark:bg-sky-950/60 px-3 text-xs font-bold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap"
+                  >
+                    {dateSaved ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
+                    <span>{dateSaved ? 'Disimpan' : 'Simpan'}</span>
+                  </button>
+                </div>
               </div>
-              <div>
+
+              <div className="md:col-span-3">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                  Tanggal Rapor Default
-                </label>
-                <input
-                  type="text"
-                  value={form.reportDate}
-                  onChange={(e) => setForm({ ...form, reportDate: e.target.value })}
-                  placeholder="18 Desember 2026"
-                  className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm text-slate-900 dark:text-sky-50"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                  KKM (0–{form.tilawahBenchmark || 95})
+                  KKM Ketuntasan (0–{form.tilawahBenchmark || 95})
                 </label>
                 <input
                   type="number"
@@ -520,12 +759,16 @@ export const SettingsPage: React.FC = () => {
                   max={form.tilawahBenchmark || 95}
                   value={form.kkm}
                   onChange={(e) =>
-                    setForm({ ...form, kkm: clampScore(e.target.value, form.tilawahBenchmark || 95) })
+                    setForm({
+                      ...form,
+                      kkm: clampScore(e.target.value, form.tilawahBenchmark || 95),
+                    })
                   }
                   className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
                 />
               </div>
-              <div>
+
+              <div className="md:col-span-3">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
                   Nilai Maksimal (Standar 95)
                 </label>
@@ -540,19 +783,35 @@ export const SettingsPage: React.FC = () => {
                   className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
                 />
               </div>
-            </div>
-          </div>
 
-          {/* TTD Opsional Kepsek & Pengajar */}
-          <div className="pt-4 border-t border-sky-200/60 dark:border-cyan-900/50 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="md:col-span-12 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200/70 dark:border-cyan-900/50 bg-sky-50/60 dark:bg-slate-900/50 px-3.5 py-2.5 text-xs">
+                <span className="text-slate-600 dark:text-sky-200/85">
+                  Ingin mengatur item rubrik atau rentang huruf predikat (A, B+, B, C, D)?
+                </span>
+                <Link
+                  to="/rubric"
+                  className="inline-flex items-center gap-1.5 font-bold text-sky-700 dark:text-cyan-300 hover:underline"
+                >
+                  <Sliders className="h-3.5 w-3.5" />
+                  <span>Buka Rubrik &amp; Skala Nilai</span>
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {/* TTD BERSAMA KEPALA SEKOLAH & TTD PER-GURU */}
+          <div
+            className={`${isSuperadmin ? 'pt-4 border-t border-sky-200/60 dark:border-cyan-900/50' : ''} grid grid-cols-1 md:grid-cols-2 gap-4`}
+          >
+            {/* 1. TTD Kepala Sekolah (1 Bersama untuk Seluruh Akun Guru) */}
             <div className="rounded-xl border border-sky-200/70 dark:border-cyan-900/50 bg-white/60 dark:bg-slate-950/50 p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold text-slate-900 dark:text-sky-50">
-                    TTD Kepala Sekolah (Opsional)
+                    TTD Kepala Satuan Pendidikan (Bersama Semua Guru)
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Tampilkan gambar tanda tangan pada cetak rapor
+                    {formatPersonName(form.principalName || 'Kepala Sekolah', teacherNameMode)} · Siapa pun yang mengunggah duluan langsung terpakai di semua akun guru.
                   </p>
                 </div>
                 <OnOffLabelToggle
@@ -574,15 +833,15 @@ export const SettingsPage: React.FC = () => {
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 cursor-pointer">
+                  <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer">
                     <Upload className="h-3.5 w-3.5" />
-                    <span>Unggah PNG/JPG</span>
+                    <span>{form.principalSignatureUrl ? 'Ganti TTD' : 'Unggah PNG/JPG'}</span>
                     <input
                       type="file"
                       accept="image/*"
                       className="hidden"
                       onChange={(e) =>
-                        handleUploadAsset(e, 'principalSignatureUrl', 'TTD Kepala Sekolah')
+                        handleUploadSchoolAsset(e, 'principalSignatureUrl', 'TTD Kepala Sekolah')
                       }
                     />
                   </label>
@@ -600,28 +859,65 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
 
+            {/* 2. TTD Guru Pengajar (Strictly Per-Teacher) */}
             <div className="rounded-xl border border-sky-200/70 dark:border-cyan-900/50 bg-white/60 dark:bg-slate-950/50 p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold text-slate-900 dark:text-sky-50">
-                    TTD Pengajar Al-Qur&apos;an Default (Opsional)
+                    {isSuperadmin
+                      ? 'TTD Pengajar Al-Qur\'an (Per Guru)'
+                      : 'TTD Pengajar Al-Qur\'an (TTD Pribadi Anda)'}
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Guru juga bisa mengunggah TTD &amp; mengatur tanggal rapor masing-masing di halaman Rapor
+                    {isSuperadmin
+                      ? 'Setiap guru memiliki TTD berbeda. Pilih nama guru terlebih dahulu.'
+                      : `Khusus untuk akun Anda: ${formatPersonName(ownTeacher?.name || currentUser?.name || '', teacherNameMode)}`}
                   </p>
                 </div>
                 <OnOffLabelToggle
                   checked={Boolean(form.showTeacherSignature)}
                   onChange={(val) => setForm({ ...form, showTeacherSignature: val })}
-                  ariaLabel="Aktifkan TTD Pengajar"
+                  ariaLabel="Aktifkan TTD Pengajar di rapor"
                 />
               </div>
+
+              {/* Pemilih Guru wajib tampil jelas jika Superadmin */}
+              {isSuperadmin && (
+                <div>
+                  <label
+                    htmlFor="admin-ttd-teacher-select"
+                    className="block text-[11px] font-semibold text-sky-800 dark:text-cyan-300 mb-1"
+                  >
+                    Pilih Guru Pemilik TTD:
+                  </label>
+                  {guruList.length === 0 ? (
+                    <p className="text-xs text-amber-700 dark:text-amber-300">
+                      Belum ada guru terdaftar. Tambahkan guru di tab <strong>Kelola Guru</strong>.
+                    </p>
+                  ) : (
+                    <select
+                      id="admin-ttd-teacher-select"
+                      value={selectedTtdTeacherId}
+                      onChange={(e) => setSelectedTtdTeacherId(e.target.value)}
+                      className="h-9 w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-950/80 px-3 text-xs font-bold text-slate-900 dark:text-sky-50"
+                    >
+                      {guruList.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {formatPersonName(g.name, teacherNameMode)} — {g.waNumber}
+                          {g.signatureUrl ? ' (Sudah ada TTD)' : ' (Belum ada TTD)'}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              )}
+
               <div className="flex items-center gap-3">
                 <div className="h-14 w-28 rounded-lg border border-dashed border-sky-300 dark:border-cyan-800 bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden">
-                  {form.defaultTeacherSignatureUrl ? (
+                  {targetTeacherForTtd?.signatureUrl ? (
                     <img
-                      src={form.defaultTeacherSignatureUrl}
-                      alt="TTD Pengajar"
+                      src={targetTeacherForTtd.signatureUrl}
+                      alt="TTD Guru"
                       className="max-h-12 max-w-full object-contain"
                     />
                   ) : (
@@ -629,22 +925,31 @@ export const SettingsPage: React.FC = () => {
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 cursor-pointer">
+                  <label
+                    className={`inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 ${
+                      targetTeacherForTtd ? 'hover:bg-sky-100 cursor-pointer' : 'opacity-40 pointer-events-none'
+                    }`}
+                  >
                     <Upload className="h-3.5 w-3.5" />
-                    <span>Unggah PNG/JPG</span>
+                    <span>{targetTeacherForTtd?.signatureUrl ? 'Ganti TTD' : 'Unggah PNG/JPG'}</span>
                     <input
                       type="file"
                       accept="image/*"
                       className="hidden"
-                      onChange={(e) =>
-                        handleUploadAsset(e, 'defaultTeacherSignatureUrl', 'TTD Pengajar')
-                      }
+                      disabled={!targetTeacherForTtd}
+                      onChange={handleUploadTeacherTtd}
                     />
                   </label>
-                  {form.defaultTeacherSignatureUrl && (
+                  {targetTeacherForTtd?.signatureUrl && (
                     <button
                       type="button"
-                      onClick={() => setPendingDelete({ type: 'guru_ttd' })}
+                      onClick={() =>
+                        setPendingDelete({
+                          type: 'teacher_ttd',
+                          teacherId: targetTeacherForTtd.id,
+                          teacherName: formatPersonName(targetTeacherForTtd.name, teacherNameMode),
+                        })
+                      }
                       className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -658,16 +963,16 @@ export const SettingsPage: React.FC = () => {
         </section>
       )}
 
-      {/* TAB 2: LAYOUT KERTAS, MARGIN & FONT RAPOR */}
-      {activeTab === 'raporLayout' && (
+      {/* TAB 2: LAYOUT KERTAS, MARGIN & UKURAN FONT TERPISAH PER BAGIAN RAPOR */}
+      {effectiveTab === 'raporLayout' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-                Pengaturan Cetak Rapor (Kertas, Margin, Font Indonesia &amp; Arab)
+                Pengaturan Cetak Rapor (Kertas, Margin &amp; Ukuran Font Per Bagian)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Diterapkan langsung ke pratinjau layar dan cetakan PDF seluruh guru.
+                Bedakan ukuran huruf di Kop Surat, Header Tabel, Isi Tabel, Bagian Bawah (Catatan &amp; TTD), serta huruf Arab.
               </p>
             </div>
             <button
@@ -702,7 +1007,7 @@ export const SettingsPage: React.FC = () => {
               {/* Margin (mm) */}
               <div className="space-y-2">
                 <p className="text-xs font-semibold text-slate-700 dark:text-sky-100">
-                  Margin Halaman (milimeter / mm)
+                  Margin Halaman (mm)
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
@@ -715,7 +1020,7 @@ export const SettingsPage: React.FC = () => {
                       max={40}
                       value={layout.marginTopMm}
                       onChange={(e) =>
-                        updateLayout({ marginTopMm: clampNumber(e.target.value, 0, 40, 8) })
+                        updateLayout({ marginTopMm: clampNumber(e.target.value, 0, 40, 10) })
                       }
                       className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
                     />
@@ -730,7 +1035,7 @@ export const SettingsPage: React.FC = () => {
                       max={40}
                       value={layout.marginBottomMm}
                       onChange={(e) =>
-                        updateLayout({ marginBottomMm: clampNumber(e.target.value, 0, 40, 8) })
+                        updateLayout({ marginBottomMm: clampNumber(e.target.value, 0, 40, 10) })
                       }
                       className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
                     />
@@ -745,7 +1050,7 @@ export const SettingsPage: React.FC = () => {
                       max={40}
                       value={layout.marginLeftMm}
                       onChange={(e) =>
-                        updateLayout({ marginLeftMm: clampNumber(e.target.value, 0, 40, 10) })
+                        updateLayout({ marginLeftMm: clampNumber(e.target.value, 0, 40, 12) })
                       }
                       className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
                     />
@@ -760,7 +1065,7 @@ export const SettingsPage: React.FC = () => {
                       max={40}
                       value={layout.marginRightMm}
                       onChange={(e) =>
-                        updateLayout({ marginRightMm: clampNumber(e.target.value, 0, 40, 10) })
+                        updateLayout({ marginRightMm: clampNumber(e.target.value, 0, 40, 12) })
                       }
                       className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
                     />
@@ -768,9 +1073,9 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Font Bahasa Indonesia */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                <div className="sm:col-span-8">
+              {/* Pilihan Jenis Font */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
                     Jenis Font Bahasa Indonesia
                   </label>
@@ -786,29 +1091,9 @@ export const SettingsPage: React.FC = () => {
                     ))}
                   </select>
                 </div>
-                <div className="sm:col-span-4">
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                    Ukuran Font (pt)
-                  </label>
-                  <input
-                    type="number"
-                    min={7}
-                    max={16}
-                    step={0.5}
-                    value={layout.indoFontSizePt}
-                    onChange={(e) =>
-                      updateLayout({ indoFontSizePt: clampNumber(e.target.value, 7, 16, 10) })
-                    }
-                    className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
-                  />
-                </div>
-              </div>
-
-              {/* Font Bahasa Arab */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                <div className="sm:col-span-8">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                    Jenis Font Bahasa Arab (Surah &amp; Predikat)
+                    Jenis Font Bahasa Arab
                   </label>
                   <select
                     value={layout.arabicFontFamily}
@@ -822,39 +1107,142 @@ export const SettingsPage: React.FC = () => {
                     ))}
                   </select>
                 </div>
-                <div className="sm:col-span-4">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                    Ukuran Font Arab (pt)
-                  </label>
-                  <input
-                    type="number"
-                    min={8}
-                    max={22}
-                    step={0.5}
-                    value={layout.arabicFontSizePt}
-                    onChange={(e) =>
-                      updateLayout({ arabicFontSizePt: clampNumber(e.target.value, 8, 22, 12) })
-                    }
-                    className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
-                  />
+              </div>
+
+              {/* Ukuran Font Terpisah: Kop, Header Tabel, Isi Tabel, Bagian Bawah, Arab */}
+              <div className="rounded-2xl border border-sky-200/75 dark:border-cyan-900/50 bg-sky-50/55 dark:bg-slate-950/45 p-3.5 sm:p-4 space-y-3">
+                <p className="text-xs font-bold text-slate-800 dark:text-sky-100">
+                  Ukuran Font Per Bagian Rapor (dalam satuan pt)
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-sky-200 mb-1">
+                      1. Kop Surat (Indo)
+                    </label>
+                    <input
+                      type="number"
+                      min={7}
+                      max={18}
+                      step={0.5}
+                      value={layout.kopFontSizePt}
+                      onChange={(e) =>
+                        updateLayout({ kopFontSizePt: clampNumber(e.target.value, 7, 18, 11) })
+                      }
+                      className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-sky-200 mb-1">
+                      2. Kop Surat (Arab)
+                    </label>
+                    <input
+                      type="number"
+                      min={8}
+                      max={24}
+                      step={0.5}
+                      value={layout.arabicKopFontSizePt}
+                      onChange={(e) =>
+                        updateLayout({
+                          arabicKopFontSizePt: clampNumber(e.target.value, 8, 24, 14),
+                        })
+                      }
+                      className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-sky-200 mb-1">
+                      3. Header Tabel
+                    </label>
+                    <input
+                      type="number"
+                      min={6.5}
+                      max={16}
+                      step={0.5}
+                      value={layout.tableHeaderFontSizePt}
+                      onChange={(e) =>
+                        updateLayout({
+                          tableHeaderFontSizePt: clampNumber(e.target.value, 6.5, 16, 10),
+                        })
+                      }
+                      className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-sky-200 mb-1">
+                      4. Isi / Dalam Tabel
+                    </label>
+                    <input
+                      type="number"
+                      min={6.5}
+                      max={16}
+                      step={0.5}
+                      value={layout.tableBodyFontSizePt}
+                      onChange={(e) =>
+                        updateLayout({
+                          tableBodyFontSizePt: clampNumber(e.target.value, 6.5, 16, 10),
+                        })
+                      }
+                      className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-sky-200 mb-1">
+                      5. Bagian Bawah (Catatan &amp; TTD)
+                    </label>
+                    <input
+                      type="number"
+                      min={6.5}
+                      max={16}
+                      step={0.5}
+                      value={layout.footerFontSizePt}
+                      onChange={(e) =>
+                        updateLayout({
+                          footerFontSizePt: clampNumber(e.target.value, 6.5, 16, 10),
+                        })
+                      }
+                      className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-sky-200 mb-1">
+                      6. Arab di Tabel &amp; Predikat
+                    </label>
+                    <input
+                      type="number"
+                      min={8}
+                      max={22}
+                      step={0.5}
+                      value={layout.arabicFontSizePt}
+                      onChange={(e) =>
+                        updateLayout({
+                          arabicFontSizePt: clampNumber(e.target.value, 8, 22, 12.5),
+                        })
+                      }
+                      className="prism-control font-score w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3 text-sm font-bold text-slate-900 dark:text-sky-50"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Live Preview Box */}
+            {/* Live Preview Box showing Kop, Header Tabel, Isi Tabel, and Footer distinctly */}
             <div className="lg:col-span-5 space-y-2.5">
               <p className="text-xs font-semibold text-slate-600 dark:text-sky-200">
-                Pratinjau Tipografi Rapor ({layout.paperSize} · Margin {layout.marginTopMm}/{layout.marginRightMm}/{layout.marginBottomMm}/{layout.marginLeftMm} mm)
+                Pratinjau Langsung ({layout.paperSize} · Margin {layout.marginTopMm}/{layout.marginRightMm}/{layout.marginBottomMm}/{layout.marginLeftMm} mm)
               </p>
               <div
-                className="rounded-2xl border border-slate-300 bg-white text-black p-5 shadow-md space-y-3"
-                style={{
-                  fontFamily: layout.indoFontFamily,
-                  fontSize: `${layout.indoFontSizePt}pt`,
-                }}
+                className="rounded-2xl border border-slate-300 bg-white text-black p-4 shadow-md space-y-3"
+                style={{ fontFamily: previewIndoCss }}
               >
-                <div className="flex items-center justify-between border-b-2 border-double border-black pb-2">
-                  <div className="font-bold uppercase leading-tight">
+                {/* Kop */}
+                <div
+                  className="flex items-center justify-between gap-2 border-b-2 border-double pb-2"
+                  style={{ borderColor: layout.tableBorderColor }}
+                >
+                  <div
+                    className="font-bold uppercase leading-tight"
+                    style={{ fontSize: `${layout.kopFontSizePt}pt` }}
+                  >
                     <p>LAPORAN HASIL BELAJAR</p>
                     <p>{form.schoolName}</p>
                   </div>
@@ -862,39 +1250,100 @@ export const SettingsPage: React.FC = () => {
                     dir="rtl"
                     className="font-bold leading-tight text-right"
                     style={{
-                      fontFamily: layout.arabicFontFamily,
-                      fontSize: `${layout.arabicFontSizePt + 2}pt`,
+                      fontFamily: previewArabicCss,
+                      fontSize: `${layout.arabicKopFontSizePt}pt`,
                     }}
                   >
                     كشف درجات تعليم القرآن
                   </div>
                 </div>
 
-                <table className="w-full border-collapse border border-black text-center">
+                {/* Judul Bagian */}
+                <div
+                  className="flex items-baseline justify-between font-bold"
+                  style={{
+                    fontSize: `${layout.tableBodyFontSizePt}pt`,
+                    color: layout.sectionTitleColor,
+                  }}
+                >
+                  <span>2. TAHFIDZ / HAFALAN</span>
+                  <span style={{ fontFamily: previewArabicCss }} dir="rtl">
+                    (تحفيظ)
+                  </span>
+                </div>
+
+                {/* Tabel: Header vs Isi */}
+                <table
+                  className="w-full border-collapse border text-center"
+                  style={{ borderColor: layout.tableBorderColor }}
+                >
                   <thead>
-                    <tr className="bg-cyan-200 font-bold">
-                      <th className="border border-black px-2 py-1">Surah</th>
-                      <th className="border border-black px-2 py-1">Nilai</th>
-                      <th className="border border-black px-2 py-1">Keterangan</th>
+                    <tr
+                      className="font-bold"
+                      style={{
+                        fontSize: `${layout.tableHeaderFontSizePt}pt`,
+                        backgroundColor: layout.tableHeaderBgColor,
+                        color: layout.tableHeaderTextColor,
+                      }}
+                    >
+                      <th className="border px-2 py-1" style={{ borderColor: layout.tableBorderColor }}>
+                        Surah
+                      </th>
+                      <th className="border px-2 py-1" style={{ borderColor: layout.tableBorderColor }}>
+                        Nilai
+                      </th>
+                      <th className="border px-2 py-1" style={{ borderColor: layout.tableBorderColor }}>
+                        Keterangan
+                      </th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody style={{ fontSize: `${layout.tableBodyFontSizePt}pt` }}>
                     <tr>
                       <td
-                        className="border border-black px-2 py-1 font-bold"
+                        className="border px-2 py-1 font-bold"
                         style={{
-                          fontFamily: layout.arabicFontFamily,
+                          borderColor: layout.tableBorderColor,
+                          fontFamily: previewArabicCss,
                           fontSize: `${layout.arabicFontSizePt}pt`,
                         }}
                       >
                         المُرْسَلات
                       </td>
-                      <td className="border border-black px-2 py-1 font-score font-bold">90 (A)</td>
                       <td
-                        className="border border-black px-2 py-1 font-bold"
+                        className="border px-2 py-1 font-score font-bold"
+                        style={{ borderColor: layout.tableBorderColor }}
+                      >
+                        90 (A)
+                      </td>
+                      <td
+                        className="border px-2 py-1 font-bold"
                         style={{
-                          fontFamily: layout.arabicFontFamily,
+                          borderColor: layout.tableBorderColor,
+                          fontFamily: previewArabicCss,
                           fontSize: `${layout.arabicFontSizePt}pt`,
+                        }}
+                      >
+                        ممتاز
+                      </td>
+                    </tr>
+                    <tr
+                      className="font-bold"
+                      style={{ backgroundColor: layout.summaryRowBgColor }}
+                    >
+                      <td className="border px-2 py-1" style={{ borderColor: layout.tableBorderColor }}>
+                        RATA-RATA
+                      </td>
+                      <td
+                        className="border px-2 py-1 font-score"
+                        style={{ borderColor: layout.tableBorderColor }}
+                      >
+                        90 (A)
+                      </td>
+                      <td
+                        className="border px-2 py-1"
+                        style={{
+                          borderColor: layout.tableBorderColor,
+                          fontFamily: previewArabicCss,
                         }}
                       >
                         ممتاز
@@ -903,23 +1352,53 @@ export const SettingsPage: React.FC = () => {
                   </tbody>
                 </table>
 
-                <p className="italic text-center text-[0.92em]">
-                  Alhamdulillah, ananda telah berusaha dengan baik. Barakallahu fiik.
-                </p>
+                {/* Bagian Bawah: Catatan & TTD */}
+                <div
+                  className="border p-2 space-y-1.5"
+                  style={{
+                    fontSize: `${layout.footerFontSizePt}pt`,
+                    borderColor: layout.tableBorderColor,
+                  }}
+                >
+                  <p className="italic text-center">
+                    Alhamdulillah, ananda telah berusaha dengan baik. Barakallahu fiik.
+                  </p>
+                  <div
+                    className="flex justify-between font-bold pt-1 border-t"
+                    style={{ borderColor: layout.tableBorderColor }}
+                  >
+                    <span>Kepala Sekolah</span>
+                    <span>Pengajar Al-Qur&apos;an</span>
+                    <span>Orang Tua/Wali</span>
+                  </div>
+                </div>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Klik <strong>Simpan Pengaturan</strong> di kanan atas agar perubahan diterapkan ke seluruh halaman Rapor.
+                Klik <strong>Simpan Pengaturan</strong> di kanan atas agar perubahan diterapkan ke halaman Rapor &amp; Cetak PDF.
               </p>
             </div>
+          </div>
+
+          {/* Pengaturan Warna Rapor (Palette & Titik Warna Lingkaran/Kotak) */}
+          <div className="pt-4 border-t border-sky-200/60 dark:border-cyan-900/50 space-y-2.5">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-sky-50">
+                Pengaturan Warna Rapor (Palette &amp; Titik Warna)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Ubah warna header tabel, teks header, garis tabel, judul bagian, maupun baris rata-rata. Perubahan langsung terlihat pada pratinjau di atas dan halaman Rapor.
+              </p>
+            </div>
+            <ColorPickerPanel compact layout={layout} onChangeColors={updateLayout} />
           </div>
         </section>
       )}
 
-      {/* TAB 3: KELOLA AKUN GURU (NAMA, JENIS KELAMIN, WA) */}
-      {activeTab === 'teachers' && <TeacherManagerPanel showHeader={true} />}
+      {/* TAB 3 (SUPERADMIN): KELOLA AKUN GURU */}
+      {isSuperadmin && effectiveTab === 'teachers' && <TeacherManagerPanel showHeader={true} />}
 
-      {/* TAB 4: LOGO, FAVICON & PREVIEW LINK WHATSAPP */}
-      {activeTab === 'branding' && (
+      {/* TAB 4 (SUPERADMIN): LOGO, FAVICON & PREVIEW LINK WHATSAPP */}
+      {isSuperadmin && effectiveTab === 'branding' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-7 space-y-4">
@@ -948,7 +1427,7 @@ export const SettingsPage: React.FC = () => {
                         type="file"
                         accept="image/*"
                         className="hidden"
-                        onChange={(e) => handleUploadAsset(e, 'logoUrl', 'Logo Sekolah')}
+                        onChange={(e) => handleUploadSchoolAsset(e, 'logoUrl', 'Logo Sekolah')}
                       />
                     </label>
                   </div>
@@ -980,7 +1459,7 @@ export const SettingsPage: React.FC = () => {
                         type="file"
                         accept="image/*"
                         className="hidden"
-                        onChange={(e) => handleUploadAsset(e, 'faviconUrl', 'Favicon')}
+                        onChange={(e) => handleUploadSchoolAsset(e, 'faviconUrl', 'Favicon')}
                       />
                     </label>
                   </div>
@@ -1042,8 +1521,8 @@ export const SettingsPage: React.FC = () => {
         </section>
       )}
 
-      {/* TAB 5: FOLDER GOOGLE DRIVE & AUTO-BACKUP SPREADSHEET */}
-      {activeTab === 'drive' && (
+      {/* TAB 5 (SUPERADMIN): FOLDER GOOGLE DRIVE & AUTO-BACKUP SPREADSHEET */}
+      {isSuperadmin && effectiveTab === 'drive' && (
         <div className="space-y-4">
           {/* Auto-Backup Spreadsheet Card */}
           <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
@@ -1260,8 +1739,8 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 6: KONEKSI APPS SCRIPT & 3 SHEET */}
-      {activeTab === 'connection' && (
+      {/* TAB 6 (SUPERADMIN): KONEKSI APPS SCRIPT & 3 SHEET */}
+      {isSuperadmin && effectiveTab === 'connection' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
           <div className="border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
             <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
@@ -1360,8 +1839,8 @@ export const SettingsPage: React.FC = () => {
         </section>
       )}
 
-      {/* TAB 7: KODE CODE.GS SIAP SALIN & UNDUH */}
-      {activeTab === 'codegs' && (
+      {/* TAB 7 (SUPERADMIN): KODE CODE.GS SIAP SALIN & UNDUH */}
+      {isSuperadmin && effectiveTab === 'codegs' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
             <div className="space-y-0.5">
@@ -1400,6 +1879,7 @@ export const SettingsPage: React.FC = () => {
           </pre>
         </section>
       )}
+      </div>
 
       {/* Confirmation Dialog for all delete actions */}
       <ConfirmDialog
@@ -1407,11 +1887,17 @@ export const SettingsPage: React.FC = () => {
         title={
           pendingDelete?.type === 'kepsek_ttd'
             ? 'Hapus TTD Kepala Sekolah?'
-            : pendingDelete?.type === 'guru_ttd'
-              ? 'Hapus TTD Pengajar Default?'
+            : pendingDelete?.type === 'teacher_ttd'
+              ? `Hapus TTD ${pendingDelete.teacherName}?`
               : `Hapus konfigurasi folder "${pendingDelete?.type === 'drive_folder' ? pendingDelete.label : ''}"?`
         }
-        message="Tindakan ini akan menghapus item tersebut dari daftar pengaturan. Jangan lupa klik Simpan Pengaturan setelahnya."
+        message={
+          pendingDelete?.type === 'kepsek_ttd'
+            ? 'TTD Kepala Sekolah berlaku bersama di semua akun guru. Jika dihapus, kolom TTD Kepala Sekolah akan kosong hingga diunggah kembali.'
+            : pendingDelete?.type === 'teacher_ttd'
+              ? `Gambar tanda tangan milik ${pendingDelete.teacherName} akan dihapus. Anda tetap dapat mengunggahnya kembali kapan saja.`
+              : 'Item ini akan dihapus dari daftar pengaturan.'
+        }
         confirmLabel="Ya, Hapus"
         onCancel={() => setPendingDelete(null)}
         onConfirm={executeConfirmedDelete}

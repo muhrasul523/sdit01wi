@@ -24,7 +24,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+      className="animate-backdrop-enter fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
@@ -32,7 +32,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       onClick={onCancel}
     >
       <div
-        className="prism-glass w-full max-w-md rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl border border-rose-300/60 dark:border-rose-800/60"
+        className="animate-modal-enter prism-glass w-full max-w-md rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl border border-rose-300/60 dark:border-rose-800/60"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">

@@ -3,8 +3,8 @@ import {
   createEmptyAssessment,
   DEFAULT_BACKUP_FOLDER_ID,
   DEFAULT_BACKUP_MAX_FILES,
-  DEFAULT_RAPOR_LAYOUT,
   INITIAL_DATABASE,
+  normalizeRaporLayout,
   normalizeSurahKey,
   SurahCatalogItem,
 } from '../data/seedData';
@@ -56,6 +56,7 @@ interface AppContextValue {
   loginWithCredential: (rawInput: string) => Promise<{ ok: boolean; message: string }>;
   logout: () => void;
   setNameCaseMode: (mode: NameCaseMode) => void;
+  setTeacherNameCaseMode: (mode: NameCaseMode) => void;
   upsertTeacher: (teacher: TeacherUser) => Promise<boolean>;
   deleteTeacher: (teacherId: string) => Promise<void>;
   upsertGroup: (group: ClassGroup) => Promise<void>;
@@ -113,10 +114,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       settings: {
         ...INITIAL_DATABASE.settings,
         ...(cached.settings || {}),
-        raporLayout: {
-          ...DEFAULT_RAPOR_LAYOUT,
-          ...(cached.settings?.raporLayout || {}),
-        },
+        nameCaseMode: cached.settings?.nameCaseMode || 'CAPS',
+        teacherNameCaseMode: cached.settings?.teacherNameCaseMode || 'PROPER',
+        raporLayout: normalizeRaporLayout(cached.settings?.raporLayout),
         backupFolderId: cached.settings?.backupFolderId || DEFAULT_BACKUP_FOLDER_ID,
         backupMaxFiles: cached.settings?.backupMaxFiles || DEFAULT_BACKUP_MAX_FILES,
       },
@@ -221,11 +221,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       settings: {
         ...prev.settings,
         ...(remote.settings || {}),
-        raporLayout: {
-          ...DEFAULT_RAPOR_LAYOUT,
+        nameCaseMode: remote.settings?.nameCaseMode || prev.settings.nameCaseMode || 'CAPS',
+        teacherNameCaseMode:
+          remote.settings?.teacherNameCaseMode || prev.settings.teacherNameCaseMode || 'PROPER',
+        raporLayout: normalizeRaporLayout({
           ...(prev.settings.raporLayout || {}),
           ...(remote.settings?.raporLayout || {}),
-        },
+        }),
         backupFolderId:
           remote.settings?.backupFolderId || prev.settings.backupFolderId || DEFAULT_BACKUP_FOLDER_ID,
         backupMaxFiles:
@@ -317,6 +319,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             summaryMeta: {
               nis: student?.nis || '',
               studentName: student?.name || '',
+              className: student?.className || '',
               groupName: group?.name || student?.halaqah || '',
               teacherId: group?.teacherId || student?.teacherId || '',
               tilawahAvg: summary.tilawahAvg,
@@ -463,12 +466,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  // Toggle khusus Capslock Nama Siswa
   const setNameCaseMode = useCallback((mode: NameCaseMode) => {
     setDb((prev) => ({
       ...prev,
-      teachers: prev.teachers.map((t) => ({ ...t, name: formatPersonName(t.name, mode) })),
       students: prev.students.map((s) => ({ ...s, name: formatPersonName(s.name, mode) })),
       settings: { ...prev.settings, nameCaseMode: mode },
+    }));
+  }, []);
+
+  // Toggle khusus Capslock Nama Guru & Kepala Sekolah
+  const setTeacherNameCaseMode = useCallback((mode: NameCaseMode) => {
+    setDb((prev) => ({
+      ...prev,
+      teachers: prev.teachers.map((t) => ({ ...t, name: formatPersonName(t.name, mode) })),
+      settings: {
+        ...prev.settings,
+        principalName: formatPersonName(prev.settings.principalName, mode),
+        teacherNameCaseMode: mode,
+      },
     }));
     setCurrentUser((prev) => {
       if (!prev) return prev;
@@ -561,7 +577,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           st.groupId === group.id
             ? {
                 ...st,
-                className: group.gradeLevel,
                 halaqah: group.name,
                 teacherId: group.teacherId,
               }
@@ -675,6 +690,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const res = await gasApi.saveAssessment(effectiveGasUrl, stamped, {
           nis: student?.nis || '',
           studentName: student?.name || '',
+          className: student?.className || '',
           groupName: group?.name || student?.halaqah || '',
           teacherId: group?.teacherId || student?.teacherId || '',
           tilawahAvg: summary.tilawahAvg,
@@ -749,6 +765,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await gasApi.saveAssessment(effectiveGasUrl, stamped, {
             nis: student?.nis || '',
             studentName: student?.name || '',
+            className: student?.className || '',
             groupName: group?.name || student?.halaqah || '',
             teacherId: group?.teacherId || student?.teacherId || '',
             tilawahAvg: summary.tilawahAvg,
@@ -857,6 +874,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await gasApi.saveAssessment(effectiveGasUrl, stamped, {
             nis: student?.nis || '',
             studentName: student?.name || '',
+            className: student?.className || '',
             groupName: group?.name || student?.halaqah || '',
             teacherId: group?.teacherId || student?.teacherId || '',
             tilawahAvg: summary.tilawahAvg,
@@ -1001,6 +1019,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loginWithCredential,
       logout,
       setNameCaseMode,
+      setTeacherNameCaseMode,
       upsertTeacher,
       deleteTeacher,
       upsertGroup,
@@ -1035,6 +1054,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loginWithCredential,
       logout,
       setNameCaseMode,
+      setTeacherNameCaseMode,
       upsertTeacher,
       deleteTeacher,
       upsertGroup,

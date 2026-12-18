@@ -14,13 +14,13 @@ interface TeacherManagerPanelProps {
 export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHeader = true }) => {
   const {
     db,
-    setNameCaseMode,
+    setTeacherNameCaseMode,
     upsertTeacher,
     deleteTeacher,
     showToast,
   } = useApp();
 
-  const nameMode = db.settings.nameCaseMode;
+  const nameMode = db.settings.teacherNameCaseMode || 'PROPER';
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState<'all' | 'L' | 'P'>('all');
 
@@ -104,7 +104,7 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
 
   const handleToggleCase = () => {
     const next = nameMode === 'CAPS' ? 'PROPER' : 'CAPS';
-    setNameCaseMode(next);
+    setTeacherNameCaseMode(next);
     if (tName) setTName(formatPersonName(tName, next));
   };
 
@@ -347,12 +347,12 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
       {/* MODAL TAMBAH / EDIT GURU */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-sm p-4"
+          className="animate-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-sm p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Form Data Guru"
         >
-          <div className="prism-glass w-full max-w-lg rounded-2xl p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto">
+          <div className="animate-modal-enter prism-glass w-full max-w-lg rounded-2xl p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
               <div>
                 <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-sky-50">

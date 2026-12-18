@@ -9,6 +9,7 @@ import {
   FileSignature,
   FileText,
   FolderKanban,
+  Palette,
   Printer,
   Save,
   Trash2,
@@ -17,9 +18,11 @@ import {
 import { useApp } from '../context/AppContext';
 import { gasApi } from '../services/gasApi';
 import {
-  DEFAULT_RAPOR_LAYOUT,
   FIXED_CLOSING_NOTE,
   inferReadingMethod,
+  normalizeRaporLayout,
+  resolveArabicFontCss,
+  resolveIndoFontCss,
 } from '../data/seedData';
 import {
   calculateAspekSummary,
@@ -37,9 +40,10 @@ import {
 import { DotsElasticLoader, StripedProgressBar } from '../components/ui/Loaders';
 import { OnOffLabelToggle } from '../components/ui/Toggles';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
-import { RaporPaperSize } from '../types/bthq';
+import { ColorPickerPanel } from '../components/ui/ColorPickerPanel';
+import { RaporLayoutSettings, RaporPaperSize } from '../types/bthq';
 
-type RaporControlTab = 'filter' | 'ttd';
+type RaporControlTab = 'filter' | 'ttd' | 'warna';
 
 function getPageSizeCss(paperSize: RaporPaperSize): string {
   if (paperSize === 'F4') return '215mm 330mm';
@@ -65,12 +69,40 @@ export const RaporPage: React.FC = () => {
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
   const [confirmClearTtd, setConfirmClearTtd] = useState<'kepsek' | 'guru' | null>(null);
   const [dateSavedNotice, setDateSavedNotice] = useState(false);
+  const [colorSavedNotice, setColorSavedNotice] = useState(false);
+  const [layoutDraft, setLayoutDraft] = useState<RaporLayoutSettings>(() =>
+    normalizeRaporLayout(db.settings.raporLayout)
+  );
   const raporRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    setLayoutDraft(normalizeRaporLayout(db.settings.raporLayout));
+  }, [db.settings.raporLayout]);
+
   const isSuperadmin = currentUser?.role === 'superadmin';
-  const nameMode = db.settings.nameCaseMode;
+  const studentNameMode = db.settings.nameCaseMode || 'CAPS';
+  const teacherNameMode = db.settings.teacherNameCaseMode || 'PROPER';
   const maxScore = db.settings.tilawahBenchmark || 95;
-  const layout = { ...DEFAULT_RAPOR_LAYOUT, ...(db.settings.raporLayout || {}) };
+  const layout = normalizeRaporLayout(layoutDraft);
+  const indoFontCss = resolveIndoFontCss(layout.indoFontFamily);
+  const arabicFontCss = resolveArabicFontCss(layout.arabicFontFamily);
+
+  const handleChangeRaporColors = (patch: Partial<RaporLayoutSettings>) => {
+    setLayoutDraft((prev) => ({
+      ...normalizeRaporLayout(prev),
+      ...patch,
+    }));
+  };
+
+  const handleSaveRaporColors = () => {
+    const nextLayout = normalizeRaporLayout(layoutDraft);
+    void saveSchoolSettings({
+      ...db.settings,
+      raporLayout: nextLayout,
+    });
+    setColorSavedNotice(true);
+    window.setTimeout(() => setColorSavedNotice(false), 1600);
+  };
 
   const scopedGroups = useMemo(() => {
     const active = db.groups.filter((g) => g.active);
@@ -96,17 +128,18 @@ export const RaporPage: React.FC = () => {
     ? findStudentAssessment(db.assessments, student.id, activeSemester)
     : undefined;
 
+  // Pemilik rapor (untuk guru: selalu dirinya sendiri; untuk superadmin: guru pemilik siswa)
   const teacher = useMemo(() => {
+    if (!isSuperadmin && currentUser?.role === 'guru') {
+      return db.teachers.find((t) => t.id === currentUser.id) || currentUser;
+    }
     if (!student) return undefined;
-    return (
-      db.teachers.find((t) => t.id === student.teacherId) ||
-      (!isSuperadmin && currentUser?.role === 'guru'
-        ? db.teachers.find((t) => t.id === currentUser.id) || currentUser
-        : undefined)
-    );
-  }, [student, db.teachers, isSuperadmin, currentUser]);
+    const grp = db.groups.find((g) => g.id === student.groupId);
+    const ownerId = student.teacherId || grp?.teacherId;
+    return ownerId ? db.teachers.find((t) => t.id === ownerId) : undefined;
+  }, [student, db.teachers, db.groups, isSuperadmin, currentUser]);
 
-  // Per-teacher custom report date (falls back to school default reportDate)
+  // Tanggal rapor pribadi masing-masing guru (fallback ke default sekolah)
   const effectiveReportDate = teacher?.reportDate?.trim() || db.settings.reportDate || '';
   const [reportDateInput, setReportDateInput] = useState<string>(effectiveReportDate);
 
@@ -194,8 +227,9 @@ export const RaporPage: React.FC = () => {
   const readingNoteHeader =
     readingMethod === 'dirosa_anak' ? 'Bacaan Dirosa Anak :' : 'Bacaan Wafa :';
 
-  const activeTeacherSignature =
-    teacher?.signatureUrl || db.settings.defaultTeacherSignatureUrl || '';
+  // TTD Guru strictly belongs to each individual teacher (no generic fallback mixing teachers)
+  const activeTeacherSignature = teacher?.signatureUrl || '';
+  // TTD Kepala Sekolah is 1 shared signature across all teacher accounts
   const activePrincipalSignature = db.settings.principalSignatureUrl || '';
 
   const readImageFile = (file: File, onLoad: (dataUrl: string) => void) => {
@@ -212,6 +246,16 @@ export const RaporPage: React.FC = () => {
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    if (target === 'guru' && !teacher) {
+      showToast(
+        'info',
+        'Siswa ini belum terhubung ke guru tertentu. Pilih guru di menu Pengaturan untuk mengunggah TTD guru.'
+      );
+      e.target.value = '';
+      return;
+    }
+
     setUploadingTtd(target);
     readImageFile(file, async (dataUrl) => {
       try {
@@ -221,17 +265,15 @@ export const RaporPage: React.FC = () => {
             principalSignatureUrl: dataUrl,
             showPrincipalSignature: true,
           });
+          showToast(
+            'success',
+            'TTD Kepala Sekolah tersimpan dan otomatis berlaku untuk seluruh akun guru.'
+          );
         } else if (teacher) {
           await upsertTeacher({ ...teacher, signatureUrl: dataUrl });
           if (!db.settings.showTeacherSignature) {
             await saveSchoolSettings({ ...db.settings, showTeacherSignature: true });
           }
-        } else {
-          await saveSchoolSettings({
-            ...db.settings,
-            defaultTeacherSignatureUrl: dataUrl,
-            showTeacherSignature: true,
-          });
         }
       } finally {
         setUploadingTtd(null);
@@ -252,12 +294,6 @@ export const RaporPage: React.FC = () => {
         });
       } else if (teacher) {
         await upsertTeacher({ ...teacher, signatureUrl: '' });
-      } else {
-        await saveSchoolSettings({
-          ...db.settings,
-          defaultTeacherSignatureUrl: '',
-          showTeacherSignature: false,
-        });
       }
     } finally {
       setUploadingTtd(null);
@@ -326,24 +362,68 @@ export const RaporPage: React.FC = () => {
     );
   }
 
-  // Dynamic font & page CSS rules controlled by Superadmin
+  // Granular typography, color theme & page CSS rules
   const pageSizeCss = getPageSizeCss(layout.paperSize);
   const dynamicRaporStyles = `
     .rapor-sheet-themed {
-      font-family: ${layout.indoFontFamily};
-      font-size: ${layout.indoFontSizePt}pt;
+      font-family: ${indoFontCss};
+      font-size: ${layout.tableBodyFontSizePt}pt;
+    }
+    .rapor-sheet-themed .rapor-kop {
+      font-size: ${layout.kopFontSizePt}pt;
+    }
+    .rapor-sheet-themed .rapor-kop-sub {
+      font-size: ${Math.max(7, layout.kopFontSizePt - 0.5)}pt;
+    }
+    .rapor-sheet-themed .rapor-kop-arabic {
+      font-family: ${arabicFontCss};
+      font-size: ${layout.arabicKopFontSizePt}pt;
+    }
+    .rapor-sheet-themed .rapor-kop-arabic-sub {
+      font-family: ${arabicFontCss};
+      font-size: ${Math.max(8, layout.arabicKopFontSizePt - 1)}pt;
+    }
+    .rapor-sheet-themed .rapor-section-title {
+      font-size: ${layout.tableBodyFontSizePt}pt;
+      color: ${layout.sectionTitleColor} !important;
+    }
+    .rapor-sheet-themed .rapor-cyan-head,
+    .rapor-sheet-themed .rapor-cyan-head th {
+      background-color: ${layout.tableHeaderBgColor} !important;
+      color: ${layout.tableHeaderTextColor} !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .rapor-sheet-themed .rapor-summary-row,
+    .rapor-sheet-themed .rapor-summary-row td {
+      background-color: ${layout.summaryRowBgColor} !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .rapor-sheet-themed header,
+    .rapor-sheet-themed table,
+    .rapor-sheet-themed th,
+    .rapor-sheet-themed td,
+    .rapor-sheet-themed .rapor-border-box,
+    .rapor-sheet-themed .rapor-border-line {
+      border-color: ${layout.tableBorderColor} !important;
+    }
+    .rapor-sheet-themed .rapor-table-head th {
+      font-size: ${layout.tableHeaderFontSizePt}pt;
+    }
+    .rapor-sheet-themed .rapor-table-body td {
+      font-size: ${layout.tableBodyFontSizePt}pt;
+    }
+    .rapor-sheet-themed .rapor-footer-block {
+      font-size: ${layout.footerFontSizePt}pt;
     }
     .rapor-sheet-themed .rapor-arabic {
-      font-family: ${layout.arabicFontFamily};
+      font-family: ${arabicFontCss};
       font-size: ${layout.arabicFontSizePt}pt;
     }
     .rapor-sheet-themed .rapor-arabic-sm {
-      font-family: ${layout.arabicFontFamily};
+      font-family: ${arabicFontCss};
       font-size: ${Math.max(8, layout.arabicFontSizePt - 1.5)}pt;
-    }
-    .rapor-sheet-themed .rapor-arabic-lg {
-      font-family: ${layout.arabicFontFamily};
-      font-size: ${layout.arabicFontSizePt + 2}pt;
     }
     @media print {
       @page {
@@ -352,6 +432,8 @@ export const RaporPage: React.FC = () => {
       }
       .rapor-sheet-themed {
         padding: 0 !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
       }
     }
   `;
@@ -363,11 +445,11 @@ export const RaporPage: React.FC = () => {
       {/* Compact Tabbed Control Header */}
       <section className="no-print prism-glass rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-sky-100/80 dark:bg-slate-900/80 border border-sky-200/60 dark:border-cyan-900/50 self-start">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-sky-100/80 dark:bg-slate-900/80 border border-sky-200/60 dark:border-cyan-900/50 self-start">
             <button
               type="button"
               onClick={() => setControlTab('filter')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-all ${
                 controlTab === 'filter'
                   ? 'bg-white dark:bg-sky-900/80 text-sky-800 dark:text-cyan-200 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-sky-100'
@@ -379,14 +461,26 @@ export const RaporPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setControlTab('ttd')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-all ${
                 controlTab === 'ttd'
                   ? 'bg-white dark:bg-sky-900/80 text-sky-800 dark:text-cyan-200 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-sky-100'
               }`}
             >
               <FileSignature className="h-3.5 w-3.5" />
-              <span>Tanda Tangan (Opsional)</span>
+              <span>Tanda Tangan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setControlTab('warna')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-all ${
+                controlTab === 'warna'
+                  ? 'bg-white dark:bg-sky-900/80 text-sky-800 dark:text-cyan-200 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-sky-100'
+              }`}
+            >
+              <Palette className="h-3.5 w-3.5" />
+              <span>Warna Rapor</span>
             </button>
           </div>
 
@@ -425,13 +519,13 @@ export const RaporPage: React.FC = () => {
 
         {/* TAB 1: PILIH KELOMPOK, SISWA & TANGGAL RAPOR GURU */}
         {controlTab === 'filter' && (
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
+          <div key="tab-filter" className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end animate-tab-enter">
             <div className="md:col-span-3 min-w-0">
               <label
                 htmlFor="rapor-group-select"
                 className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
               >
-                1. Kelas / Kelompok
+                1. Kelompok
               </label>
               <select
                 id="rapor-group-select"
@@ -442,7 +536,7 @@ export const RaporPage: React.FC = () => {
                 <option value="all">Semua Kelompok</option>
                 {scopedGroups.map((g) => (
                   <option key={g.id} value={g.id}>
-                    {g.name} ({g.gradeLevel})
+                    {g.name}
                   </option>
                 ))}
               </select>
@@ -463,7 +557,7 @@ export const RaporPage: React.FC = () => {
               >
                 {activeStudents.map((st) => (
                   <option key={st.id} value={st.id}>
-                    {formatPersonName(st.name, nameMode)} — Kelas {st.className}
+                    {formatPersonName(st.name, studentNameMode)} — Kelas {st.className}
                   </option>
                 ))}
               </select>
@@ -502,7 +596,11 @@ export const RaporPage: React.FC = () => {
                   onClick={handleSaveReportDate}
                   className="inline-flex items-center gap-1 h-11 shrink-0 rounded-xl border border-sky-300/80 dark:border-cyan-700/60 bg-sky-50/90 dark:bg-sky-950/60 px-3 text-xs font-bold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap"
                 >
-                  {dateSavedNotice ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
+                  {dateSavedNotice ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
                   <span>{dateSavedNotice ? 'Disimpan' : 'Simpan'}</span>
                 </button>
               </div>
@@ -510,18 +608,18 @@ export const RaporPage: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 2: TTD OPSIONAL GURU & KEPALA SEKOLAH */}
+        {/* TAB 2: TTD OPSIONAL GURU (PER-GURU) & KEPALA SEKOLAH (BERSAMA SEMUA GURU) */}
         {controlTab === 'ttd' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* TTD Kepala Sekolah */}
+          <div key="tab-ttd" className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-tab-enter">
+            {/* TTD Kepala Sekolah (1 Bersama untuk Seluruh Guru) */}
             <div className="rounded-xl border border-sky-200/70 dark:border-cyan-900/50 bg-white/60 dark:bg-slate-950/50 p-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold text-slate-900 dark:text-sky-50">
-                    TTD Kepala Satuan Pendidikan (Opsional)
+                    TTD Kepala Satuan Pendidikan (Bersama)
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {db.settings.principalName || 'Belum diisi'}
+                    {formatPersonName(db.settings.principalName || 'Kepala Sekolah', teacherNameMode)} · Dipakai bersama di semua akun guru
                   </p>
                 </div>
                 <OnOffLabelToggle
@@ -549,47 +647,43 @@ export const RaporPage: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {isSuperadmin ? (
-                    <>
-                      <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap">
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>Unggah TTD</span>
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          className="hidden"
-                          onChange={(e) => handleUploadSignature(e, 'kepsek')}
-                        />
-                      </label>
-                      {activePrincipalSignature && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmClearTtd('kepsek')}
-                          className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>Hapus</span>
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Gambar TTD Kepala Sekolah diatur oleh Admin Sekolah. Anda tetap dapat mengaktifkan atau menonaktifkan tampilannya.
-                    </span>
+                  <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{activePrincipalSignature ? 'Ganti TTD' : 'Unggah TTD'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => handleUploadSignature(e, 'kepsek')}
+                    />
+                  </label>
+                  {activePrincipalSignature && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearTtd('kepsek')}
+                      className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus</span>
+                    </button>
                   )}
                 </div>
               </div>
             </div>
 
-            {/* TTD Pengajar Al-Qur'an */}
+            {/* TTD Pengajar Al-Qur'an (Khusus Masing-masing Guru) */}
             <div className="rounded-xl border border-sky-200/70 dark:border-cyan-900/50 bg-white/60 dark:bg-slate-950/50 p-3.5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-bold text-slate-900 dark:text-sky-50">
-                    TTD Pengajar Al-Qur&apos;an (Opsional)
+                    {isSuperadmin
+                      ? 'TTD Pengajar Al-Qur\'an (Milik Guru Siswa Ini)'
+                      : 'TTD Pengajar Al-Qur\'an (TTD Pribadi Anda)'}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {formatPersonName(teacher?.name || assessment?.updatedBy || 'Pengajar BTHQ', nameMode)}
+                  <p className="text-[11px] font-semibold text-sky-700 dark:text-cyan-300">
+                    {teacher
+                      ? `Milik: ${formatPersonName(teacher.name, teacherNameMode)}`
+                      : 'Belum terhubung ke guru tertentu'}
                   </p>
                 </div>
                 <OnOffLabelToggle
@@ -617,29 +711,52 @@ export const RaporPage: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap">
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>Unggah TTD</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      className="hidden"
-                      onChange={(e) => handleUploadSignature(e, 'guru')}
-                    />
-                  </label>
-                  {activeTeacherSignature && (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClearTtd('guru')}
-                      className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  {teacher ? (
+                    <>
+                      <label className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/90 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>{activeTeacherSignature ? 'Ganti TTD' : 'Unggah TTD'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={(e) => handleUploadSignature(e, 'guru')}
+                        />
+                      </label>
+                      {activeTeacherSignature && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearTtd('guru')}
+                          className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <Link
+                      to="/settings"
+                      className="text-[11px] font-semibold text-sky-700 dark:text-cyan-300 hover:underline"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Hapus</span>
-                    </button>
+                      Pilih &amp; atur TTD guru di menu Pengaturan →
+                    </Link>
                   )}
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* TAB 3: PENGATURAN WARNA RAPOR (PALETTE + LINGKARAN/KOTAK TITIK WARNA) */}
+        {controlTab === 'warna' && (
+          <div key="tab-warna" className="animate-tab-enter">
+            <ColorPickerPanel
+              layout={layout}
+              onChangeColors={handleChangeRaporColors}
+              onSaveColors={handleSaveRaporColors}
+              savedNotice={colorSavedNotice}
+            />
           </div>
         )}
       </section>
@@ -673,7 +790,7 @@ export const RaporPage: React.FC = () => {
       {!assessment ? (
         <div className="prism-glass rounded-2xl p-8 sm:p-10 text-center space-y-3">
           <p className="text-base font-bold text-slate-900 dark:text-sky-50">
-            Nilai BTHQ untuk {formatPersonName(student.name, nameMode)} (
+            Nilai BTHQ untuk {formatPersonName(student.name, studentNameMode)} (
             {activeSemester === 'Ganjil' ? 'Semester 1' : 'Semester 2'}) belum diisi.
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -695,16 +812,16 @@ export const RaporPage: React.FC = () => {
             style={{
               padding: `${layout.marginTopMm}mm ${layout.marginRightMm}mm ${layout.marginBottomMm}mm ${layout.marginLeftMm}mm`,
             }}
-            className="rapor-sheet rapor-sheet-themed mx-auto min-w-[720px] max-w-[820px] rounded-2xl bg-white text-black border border-slate-300 shadow-xl space-y-3.5 leading-snug"
+            className="rapor-sheet rapor-sheet-themed mx-auto min-w-[720px] max-w-[820px] rounded-2xl bg-white text-black border border-slate-300 shadow-xl space-y-3.5 leading-snug transition-colors"
           >
             {/* KOP SURAT 3 KOLOM BILINGUAL (Indonesia - Logo - Arab) */}
             <header className="grid grid-cols-[1fr_76px_1fr] items-center gap-2 border-b-[3px] border-double border-black pb-2.5">
-              <div className="text-center leading-tight space-y-0.5">
+              <div className="rapor-kop text-center leading-tight space-y-0.5">
                 <p className="font-bold tracking-tight uppercase">
                   LAPORAN HASIL BELAJAR AL-QUR&apos;AN
                 </p>
                 <p className="font-extrabold uppercase">{db.settings.schoolName}</p>
-                <p className="font-bold uppercase text-[0.92em]">
+                <p className="rapor-kop-sub font-bold uppercase">
                   TAHUN PELAJARAN {db.settings.academicYear}
                 </p>
               </div>
@@ -718,10 +835,10 @@ export const RaporPage: React.FC = () => {
                 />
               </div>
 
-              <div className="rapor-arabic text-center leading-tight space-y-0.5" dir="rtl">
-                <p className="font-bold rapor-arabic-lg">كشف درجات تعليم القرآن</p>
-                <p className="font-bold">{db.settings.arabicSchoolName}</p>
-                <p className="font-bold">
+              <div className="rapor-kop-arabic text-center leading-tight space-y-0.5" dir="rtl">
+                <p className="font-bold">كشف درجات تعليم القرآن</p>
+                <p className="rapor-kop-arabic-sub font-bold">{db.settings.arabicSchoolName}</p>
+                <p className="rapor-kop-arabic-sub font-bold">
                   السنة الدراسية {db.settings.arabicAcademicYear || db.settings.academicYear}
                 </p>
               </div>
@@ -734,7 +851,7 @@ export const RaporPage: React.FC = () => {
                   <tr>
                     <td className="w-24 py-0.5">NAMA</td>
                     <td className="w-3 py-0.5">:</td>
-                    <td className="py-0.5">{formatPersonName(student.name, nameMode)}</td>
+                    <td className="py-0.5">{formatPersonName(student.name, studentNameMode)}</td>
                   </tr>
                   <tr>
                     <td className="py-0.5">KELAS</td>
@@ -754,14 +871,14 @@ export const RaporPage: React.FC = () => {
 
             {/* 1. TILAWAH / MENGAJI */}
             <section className="space-y-1">
-              <div className="flex items-baseline justify-between font-bold">
+              <div className="rapor-section-title flex items-baseline justify-between font-bold">
                 <span>1. TILAWAH / MENGAJI</span>
                 <span className="rapor-arabic" dir="rtl">
                   (تلاوة)
                 </span>
               </div>
-              <table className="w-full border-collapse border border-black text-center text-[0.95em]">
-                <thead>
+              <table className="w-full border-collapse border border-black text-center">
+                <thead className="rapor-table-head">
                   <tr className="rapor-cyan-head font-bold">
                     <th rowSpan={2} className="border border-black px-1.5 py-1 w-9">
                       No
@@ -798,7 +915,7 @@ export const RaporPage: React.FC = () => {
                     <th className="border border-black px-2 py-0.5 w-12">Huruf</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="rapor-table-body">
                   <tr>
                     <td className="border border-black py-1 font-score">1</td>
                     <td className="border border-black px-2 py-1 font-semibold">
@@ -820,9 +937,7 @@ export const RaporPage: React.FC = () => {
                         return (
                           <span
                             className={
-                              hasArabicChars(ket)
-                                ? 'rapor-arabic font-bold'
-                                : 'font-bold text-[0.92em]'
+                              hasArabicChars(ket) ? 'rapor-arabic font-bold' : 'font-bold'
                             }
                           >
                             {ket}
@@ -837,14 +952,14 @@ export const RaporPage: React.FC = () => {
 
             {/* 2. TAHFIDZ / HAFALAN */}
             <section className="space-y-1">
-              <div className="flex items-baseline justify-between font-bold">
+              <div className="rapor-section-title flex items-baseline justify-between font-bold">
                 <span>2. TAHFIDZ / HAFALAN</span>
                 <span className="rapor-arabic" dir="rtl">
                   (تحفيظ)
                 </span>
               </div>
-              <table className="w-full border-collapse border border-black text-center text-[0.95em]">
-                <thead>
+              <table className="w-full border-collapse border border-black text-center">
+                <thead className="rapor-table-head">
                   <tr className="rapor-cyan-head font-bold">
                     <th rowSpan={2} className="border border-black px-1.5 py-1 w-9">
                       No
@@ -881,7 +996,7 @@ export const RaporPage: React.FC = () => {
                     <th className="border border-black px-2 py-0.5 w-12">Huruf</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="rapor-table-body">
                   {assessment.tahfidzSurahs.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="border border-black py-2 text-slate-500 italic">
@@ -909,9 +1024,7 @@ export const RaporPage: React.FC = () => {
                               return (
                                 <span
                                   className={
-                                    hasArabicChars(ket)
-                                      ? 'rapor-arabic font-bold'
-                                      : 'font-bold text-[0.92em]'
+                                    hasArabicChars(ket) ? 'rapor-arabic font-bold' : 'font-bold'
                                   }
                                 >
                                   {ket}
@@ -923,7 +1036,7 @@ export const RaporPage: React.FC = () => {
                       );
                     })
                   )}
-                  <tr className="font-bold">
+                  <tr className="rapor-summary-row font-bold">
                     <td colSpan={5} className="border border-black py-1 tracking-wide">
                       RATA- RATA
                     </td>
@@ -938,13 +1051,7 @@ export const RaporPage: React.FC = () => {
                         const ket =
                           tahfidzSummary?.predicate.arabicLabel || tahfidzSummary?.predicate.label || '';
                         return (
-                          <span
-                            className={
-                              hasArabicChars(ket) ? 'rapor-arabic' : 'text-[0.92em]'
-                            }
-                          >
-                            {ket}
-                          </span>
+                          <span className={hasArabicChars(ket) ? 'rapor-arabic' : ''}>{ket}</span>
                         );
                       })()}
                     </td>
@@ -955,14 +1062,14 @@ export const RaporPage: React.FC = () => {
 
             {/* 3. ASPEK PEMBELAJARAN AL-QUR'AN */}
             <section className="space-y-1">
-              <div className="flex items-baseline justify-between font-bold">
+              <div className="rapor-section-title flex items-baseline justify-between font-bold">
                 <span>3. ASPEK PEMBELAJARAN AL-QUR&apos;AN</span>
                 <span className="rapor-arabic" dir="rtl">
                   (جوانب تعليم القرآن)
                 </span>
               </div>
-              <table className="w-full border-collapse border border-black text-center text-[0.95em]">
-                <thead>
+              <table className="w-full border-collapse border border-black text-center">
+                <thead className="rapor-table-head">
                   <tr className="rapor-cyan-head font-bold">
                     <th rowSpan={2} className="border border-black px-1.5 py-1 w-9">
                       No
@@ -984,7 +1091,7 @@ export const RaporPage: React.FC = () => {
                     <th className="border border-black px-2 py-0.5 w-14">Huruf</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="rapor-table-body">
                   {aspekRubrics.map((rub, idx) => {
                     const entry = syncedAspekScores.find((s) => s.rubricId === rub.id);
                     const isNA = Boolean(entry?.notApplicable);
@@ -1011,18 +1118,14 @@ export const RaporPage: React.FC = () => {
                         </td>
                         <td className="border border-black px-2 py-1">
                           {isNA ? (
-                            <span className="text-[0.92em]">
-                              {entry?.customNote?.trim() || rub.defaultNote || '—'}
-                            </span>
+                            <span>{entry?.customNote?.trim() || rub.defaultNote || '—'}</span>
                           ) : (
                             (() => {
                               const ket = pred.arabicLabel || pred.label;
                               return (
                                 <span
                                   className={
-                                    hasArabicChars(ket)
-                                      ? 'rapor-arabic font-bold'
-                                      : 'font-bold text-[0.92em]'
+                                    hasArabicChars(ket) ? 'rapor-arabic font-bold' : 'font-bold'
                                   }
                                 >
                                   {ket}
@@ -1034,7 +1137,7 @@ export const RaporPage: React.FC = () => {
                       </tr>
                     );
                   })}
-                  <tr className="font-bold">
+                  <tr className="rapor-summary-row font-bold">
                     <td colSpan={2} className="border border-black py-1">
                       Jumlah
                     </td>
@@ -1044,7 +1147,7 @@ export const RaporPage: React.FC = () => {
                     <td className="border border-black py-1" />
                     <td className="border border-black py-1" />
                   </tr>
-                  <tr className="font-bold">
+                  <tr className="rapor-summary-row font-bold">
                     <td colSpan={2} className="border border-black py-1">
                       Rata-rata
                     </td>
@@ -1059,13 +1162,7 @@ export const RaporPage: React.FC = () => {
                         const ket =
                           aspekSummary?.predicate.arabicLabel || aspekSummary?.predicate.label || '';
                         return (
-                          <span
-                            className={
-                              hasArabicChars(ket) ? 'rapor-arabic' : 'text-[0.92em]'
-                            }
-                          >
-                            {ket}
-                          </span>
+                          <span className={hasArabicChars(ket) ? 'rapor-arabic' : ''}>{ket}</span>
                         );
                       })()}
                     </td>
@@ -1074,21 +1171,21 @@ export const RaporPage: React.FC = () => {
               </table>
             </section>
 
-            {/* 4. CATATAN PEMBELAJARAN AL-QUR'AN */}
-            <section className="space-y-1">
-              <div className="flex items-baseline justify-between font-bold">
+            {/* 4. CATATAN PEMBELAJARAN AL-QUR'AN (BAGIAN BAWAH) */}
+            <section className="space-y-1 rapor-footer-block">
+              <div className="rapor-section-title flex items-baseline justify-between font-bold">
                 <span>4. CATATAN PEMBELAJARAN AL-QUR&apos;AN</span>
                 <span className="rapor-arabic" dir="rtl">
                   (ملاحظات تعليم القرآن)
                 </span>
               </div>
-              <div className="border border-black">
-                <div className="grid grid-cols-2 border-b border-black font-bold text-center text-[0.95em]">
-                  <div className="py-1 border-r border-black">{readingNoteHeader}</div>
+              <div className="rapor-border-box border border-black">
+                <div className="rapor-cyan-head rapor-border-line grid grid-cols-2 border-b border-black font-bold text-center">
+                  <div className="rapor-border-line py-1 border-r border-black">{readingNoteHeader}</div>
                   <div className="py-1">Hafalan :</div>
                 </div>
-                <div className="grid grid-cols-2 border-b border-black text-[0.95em]">
-                  <div className="p-2 border-r border-black space-y-1.5">
+                <div className="rapor-border-line grid grid-cols-2 border-b border-black">
+                  <div className="rapor-border-line p-2 border-r border-black space-y-1.5">
                     <div className="grid grid-cols-[62px_10px_1fr] items-start">
                       <span className="font-bold">Target</span>
                       <span>:</span>
@@ -1113,14 +1210,14 @@ export const RaporPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <div className="px-4 py-2 text-center italic text-[0.95em]">
-                  {FIXED_CLOSING_NOTE}
+                <div className="px-4 py-2 text-center italic">
+                  {assessment.notes.closingNote?.trim() || FIXED_CLOSING_NOTE}
                 </div>
               </div>
             </section>
 
-            {/* TANDA TANGAN 3 KOLOM (Tanpa NIY, TTD Kepsek & Pengajar Opsional) */}
-            <footer className="pt-3 grid grid-cols-3 gap-4 text-[0.95em]">
+            {/* TANDA TANGAN 3 KOLOM (BAGIAN BAWAH, TANPA NIY) */}
+            <footer className="rapor-footer-block pt-3 grid grid-cols-3 gap-4">
               {/* Kolom 1: Kepala Satuan Pendidikan */}
               <div className="flex flex-col justify-between min-h-[126px]">
                 <div className="leading-tight font-bold">
@@ -1143,7 +1240,9 @@ export const RaporPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <p className="font-bold underline">{db.settings.principalName}</p>
+                  <p className="font-bold underline">
+                    {formatPersonName(db.settings.principalName, teacherNameMode)}
+                  </p>
                 </div>
               </div>
 
@@ -1165,7 +1264,7 @@ export const RaporPage: React.FC = () => {
 
                 <div>
                   <p className="font-bold underline">
-                    {formatPersonName(teacher?.name || assessment.updatedBy, nameMode)}
+                    {formatPersonName(teacher?.name || assessment.updatedBy, teacherNameMode)}
                   </p>
                 </div>
               </div>
@@ -1193,9 +1292,13 @@ export const RaporPage: React.FC = () => {
         title={
           confirmClearTtd === 'kepsek'
             ? 'Hapus TTD Kepala Sekolah?'
-            : 'Hapus TTD Pengajar Al-Qur\'an?'
+            : `Hapus TTD ${teacher ? formatPersonName(teacher.name, teacherNameMode) : 'Pengajar'}?`
         }
-        message="Gambar tanda tangan akan dihapus dari tampilan rapor. Anda tetap dapat mengunggahnya kembali kapan saja."
+        message={
+          confirmClearTtd === 'kepsek'
+            ? 'TTD Kepala Sekolah dipakai bersama di seluruh akun guru. Jika dihapus, tampilan TTD Kepala Sekolah akan kosong sampai diunggah kembali.'
+            : 'Gambar tanda tangan guru ini akan dihapus. Anda tetap dapat mengunggahnya kembali kapan saja.'
+        }
         confirmLabel="Ya, Hapus TTD"
         onCancel={() => setConfirmClearTtd(null)}
         onConfirm={() => {

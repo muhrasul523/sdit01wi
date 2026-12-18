@@ -7,6 +7,7 @@ import { AppShell } from './components/layout/AppShell';
 import { LoginPage } from './pages/LoginPage';
 import { SemesterSelectPage } from './pages/SemesterSelectPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { RankingPage } from './pages/RankingPage';
 import { GradingPage } from './pages/GradingPage';
 import { RekapPage } from './pages/RekapPage';
 import { RaporPage } from './pages/RaporPage';
@@ -42,24 +43,17 @@ const AppRoutes: React.FC = () => {
     return <SemesterSelectPage />;
   }
 
-  const isSuperadmin = currentUser.role === 'superadmin';
-
   return (
     <AppShell>
       <Routes>
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/ranking" element={<RankingPage />} />
         <Route path="/grading" element={<GradingPage />} />
         <Route path="/rekap" element={<RekapPage />} />
         <Route path="/rapor" element={<RaporPage />} />
         <Route path="/people" element={<PeoplePage />} />
-        <Route
-          path="/rubric"
-          element={isSuperadmin ? <RubricPage /> : <Navigate to="/" replace />}
-        />
-        <Route
-          path="/settings"
-          element={isSuperadmin ? <SettingsPage /> : <Navigate to="/" replace />}
-        />
+        <Route path="/rubric" element={<RubricPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </AppShell>

@@ -22,7 +22,8 @@ import { inferReadingMethod } from '../data/seedData';
 export const RekapPage: React.FC = () => {
   const { db, currentUser, activeSemester, showToast } = useApp();
   const isSuperadmin = currentUser?.role === 'superadmin';
-  const nameMode = db.settings.nameCaseMode;
+  const nameMode = db.settings.nameCaseMode || 'CAPS';
+  const teacherNameMode = db.settings.teacherNameCaseMode || 'PROPER';
 
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>('all');
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
@@ -313,7 +314,7 @@ export const RekapPage: React.FC = () => {
                 <option value="all">Semua Guru ({activeTeachers.length})</option>
                 {activeTeachers.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {formatPersonName(t.name, nameMode)}
+                    {formatPersonName(t.name, teacherNameMode)}
                   </option>
                 ))}
               </select>
@@ -325,7 +326,7 @@ export const RekapPage: React.FC = () => {
               htmlFor="rekap-group-filter"
               className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
             >
-              Kelas / Kelompok
+              Kelompok
             </label>
             <select
               id="rekap-group-filter"
@@ -336,7 +337,7 @@ export const RekapPage: React.FC = () => {
               <option value="all">Semua Kelompok ({scopedGroups.length})</option>
               {scopedGroups.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name} ({g.gradeLevel})
+                  {g.name}
                 </option>
               ))}
             </select>
@@ -472,7 +473,7 @@ export const RekapPage: React.FC = () => {
                       </p>
                       {isSuperadmin && (
                         <p className="no-print text-[10px] text-slate-400">
-                          {r.groupName} • {formatPersonName(r.teacherName, nameMode)}
+                          {r.groupName} • {formatPersonName(r.teacherName, teacherNameMode)}
                         </p>
                       )}
                     </td>

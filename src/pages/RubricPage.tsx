@@ -174,7 +174,7 @@ export const RubricPage: React.FC = () => {
 
       {/* TAB 1: DYNAMIC RUBRIC ITEMS */}
       {mainTab === 'items' && (
-        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
+        <section key="rubric-items" className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4 animate-tab-enter">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-sky-100/80 dark:bg-slate-900/80 border border-sky-200/60 dark:border-cyan-900/50 overflow-x-auto">
               {(['tilawah', 'tahfidz', 'aspek'] as AssessmentCategory[]).map((cat) => (
@@ -303,7 +303,7 @@ export const RubricPage: React.FC = () => {
 
       {/* TAB 2: PREDICATE SCALE & MAX SCORE */}
       {mainTab === 'predicates' && (
-        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
+        <section key="rubric-predicates" className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4 animate-tab-enter">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-4">
             <div className="space-y-1">
               <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">

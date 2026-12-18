@@ -153,8 +153,18 @@ export interface RaporLayoutSettings {
   marginRightMm: number;
   indoFontFamily: string;
   indoFontSizePt: number;
+  kopFontSizePt: number;
+  tableHeaderFontSizePt: number;
+  tableBodyFontSizePt: number;
+  footerFontSizePt: number;
   arabicFontFamily: string;
   arabicFontSizePt: number;
+  arabicKopFontSizePt: number;
+  tableHeaderBgColor: string;
+  tableHeaderTextColor: string;
+  tableBorderColor: string;
+  sectionTitleColor: string;
+  summaryRowBgColor: string;
 }
 
 export interface SchoolSettings {
@@ -181,7 +191,8 @@ export interface SchoolSettings {
   ogDescription: string;
   ogImageUrl: string;
   canonicalUrl: string;
-  nameCaseMode: NameCaseMode;
+  nameCaseMode: NameCaseMode; // Format capslock khusus Nama Siswa (default: CAPS)
+  teacherNameCaseMode: NameCaseMode; // Format capslock khusus Nama Guru & Kepsek (default: PROPER)
   raporLayout: RaporLayoutSettings;
   rootDriveFolderId: string;
   backupFolderId: string;

@@ -15,6 +15,7 @@ import {
   Settings,
   Sliders,
   Table2,
+  Trophy,
   Users,
   X,
 } from 'lucide-react';
@@ -27,7 +28,7 @@ interface NavItem {
   to: string;
   label: string;
   shortLabel: string;
-  group: 'Utama' | 'Manajemen' | 'Superadmin';
+  group: 'Utama' | 'Manajemen' | 'Pengaturan';
   icon: React.ComponentType<{ className?: string }>;
   superadminOnly?: boolean;
 }
@@ -35,24 +36,23 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Beranda', shortLabel: 'Beranda', group: 'Utama', icon: LayoutDashboard },
   { to: '/grading', label: 'Input Nilai BTHQ', shortLabel: 'Nilai', group: 'Utama', icon: ClipboardEdit },
+  { to: '/ranking', label: 'Peringkat Siswa', shortLabel: 'Peringkat', group: 'Utama', icon: Trophy },
   { to: '/rekap', label: 'Rekap Nilai', shortLabel: 'Rekap', group: 'Utama', icon: Table2 },
   { to: '/rapor', label: 'Rapor & Cetak PDF', shortLabel: 'Rapor', group: 'Utama', icon: FileText },
-  { to: '/people', label: 'Kelas, Siswa & Guru', shortLabel: 'Kelas', group: 'Manajemen', icon: Users },
+  { to: '/people', label: 'Kelompok, Siswa & Guru', shortLabel: 'Siswa', group: 'Manajemen', icon: Users },
   {
     to: '/rubric',
     label: 'Rubrik & Skala Nilai',
     shortLabel: 'Rubrik',
-    group: 'Superadmin',
+    group: 'Pengaturan',
     icon: Sliders,
-    superadminOnly: true,
   },
   {
     to: '/settings',
     label: 'Pengaturan Sekolah',
     shortLabel: 'Setelan',
-    group: 'Superadmin',
+    group: 'Pengaturan',
     icon: Settings,
-    superadminOnly: true,
   },
 ];
 
@@ -65,6 +65,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     isDark,
     setIsDark,
     setNameCaseMode,
+    setTeacherNameCaseMode,
     isConnectedRemote,
     refreshFromRemote,
     toast,
@@ -85,11 +86,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   };
 
   const isSuperadmin = currentUser?.role === 'superadmin';
+  const teacherNameMode = db.settings.teacherNameCaseMode || 'PROPER';
   const visibleItems = NAV_ITEMS.filter((item) => !item.superadminOnly || isSuperadmin).map(
-    (item) =>
-      item.to === '/people' && !isSuperadmin
-        ? { ...item, label: 'Kelas & Siswa Saya', shortLabel: 'Siswa' }
-        : item
+    (item) => {
+      if (!isSuperadmin && item.to === '/people') {
+        return { ...item, label: 'Kelompok & Siswa Saya', shortLabel: 'Siswa' };
+      }
+      if (!isSuperadmin && item.to === '/settings') {
+        return { ...item, label: 'Pengaturan & TTD', shortLabel: 'Setelan' };
+      }
+      return item;
+    }
   );
 
   const currentPage =
@@ -100,9 +107,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const grouped: Array<{ title: string; items: NavItem[] }> = [
     { title: 'Ruang Kerja', items: visibleItems.filter((i) => i.group === 'Utama') },
     { title: 'Data Pembinaan', items: visibleItems.filter((i) => i.group === 'Manajemen') },
-    ...(isSuperadmin
-      ? [{ title: 'Pengaturan Admin', items: visibleItems.filter((i) => i.group === 'Superadmin') }]
-      : []),
+    {
+      title: isSuperadmin ? 'Pengaturan Admin' : 'Pengaturan & Rubrik',
+      items: visibleItems.filter((i) => i.group === 'Pengaturan'),
+    },
   ];
 
   const renderSidebarContent = (onNavigate?: () => void) => (
@@ -170,17 +178,30 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </div>
 
       {/* Sidebar Footer Controls */}
-      <div className="space-y-3 border-t border-sky-200/60 dark:border-cyan-900/50 pt-3.5">
+      <div className="space-y-2.5 border-t border-sky-200/60 dark:border-cyan-900/50 pt-3">
         <div className="flex items-center justify-between gap-2 px-1">
           <span className="text-xs font-medium text-slate-600 dark:text-sky-200">
-            {db.settings.nameCaseMode === 'CAPS' ? 'Nama: CAPS' : 'Nama: Proper'}
+            Nama Siswa: {db.settings.nameCaseMode === 'CAPS' ? 'CAPS' : 'Proper'}
           </span>
           <OnOffLabelToggle
             checked={db.settings.nameCaseMode === 'CAPS'}
             onChange={(isCaps) => setNameCaseMode(isCaps ? 'CAPS' : 'PROPER')}
             onText="CAPS"
             offText="Prop"
-            ariaLabel="Ubah semua nama menjadi huruf kapital atau proper"
+            ariaLabel="Ubah nama siswa menjadi huruf kapital atau proper"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="text-xs font-medium text-slate-600 dark:text-sky-200">
+            Nama Guru: {teacherNameMode === 'CAPS' ? 'CAPS' : 'Proper'}
+          </span>
+          <OnOffLabelToggle
+            checked={teacherNameMode === 'CAPS'}
+            onChange={(isCaps) => setTeacherNameCaseMode(isCaps ? 'CAPS' : 'PROPER')}
+            onText="CAPS"
+            offText="Prop"
+            ariaLabel="Ubah nama guru dan kepala sekolah menjadi huruf kapital atau proper"
           />
         </div>
 
@@ -202,7 +223,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <div className="min-w-0">
             <p className="text-xs font-bold text-slate-900 dark:text-sky-50 truncate">
               {currentUser?.name
-                ? formatPersonName(currentUser.name, db.settings.nameCaseMode)
+                ? formatPersonName(currentUser.name, teacherNameMode)
                 : ''}
             </p>
             <p className="text-[11px] text-slate-500 dark:text-sky-300/80 truncate">
@@ -236,10 +257,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {mobileMenuOpen && (
         <div className="no-print fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/55 backdrop-blur-xs"
+            className="animate-backdrop-enter fixed inset-0 bg-slate-950/55 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 w-[284px] max-w-[85vw] h-full prism-glass overflow-y-auto">
+          <aside className="animate-drawer-enter relative z-10 w-[284px] max-w-[85vw] h-full prism-glass overflow-y-auto">
             <div className="flex items-center justify-end p-2 pb-0">
               <button
                 type="button"
@@ -338,7 +359,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </header>
 
         <main className="flex-1 w-full max-w-[97%] mx-auto px-2 sm:px-4 py-4 sm:py-6 pb-24 lg:pb-8">
-          {children}
+          <div key={location.pathname} className="animate-page-enter">
+            {children}
+          </div>
         </main>
       </div>
 
@@ -376,7 +399,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed top-16 right-4 z-50 max-w-sm prism-glass rounded-xl px-4 py-3 flex items-start gap-3 shadow-xl"
+          className="animate-toast-enter no-print fixed top-16 right-4 z-50 max-w-sm prism-glass rounded-xl px-4 py-3 flex items-start gap-3 shadow-xl"
         >
           {toast.tone === 'success' && (
             <CheckCircle2 className="h-5 w-5 shrink-0 text-teal-600 dark:text-teal-400 mt-0.5" />

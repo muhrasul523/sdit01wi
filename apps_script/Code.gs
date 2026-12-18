@@ -70,6 +70,7 @@ var SHEETS = {
       'studentId',
       'nis',
       'namaSiswa',
+      'kelasSiswa',
       'groupId',
       'namaKelompok',
       'teacherId',
@@ -365,7 +366,7 @@ function handleSaveGroup_(payload) {
   return withLock_(function () {
     var group = payload.group;
     if (!group || !group.id) {
-      return { ok: false, message: 'Data kelas/kelompok tidak lengkap.' };
+      return { ok: false, message: 'Data kelompok tidak lengkap.' };
     }
 
     var ss = getSpreadsheet_();
@@ -388,7 +389,7 @@ function handleSaveGroup_(payload) {
 
     upsertRowByCompositeKey_(sheet, ['jenis', 'id'], rowObj);
     scheduleDebouncedBackup_();
-    return { ok: true, message: 'Data kelas/kelompok berhasil disimpan.', data: group };
+    return { ok: true, message: 'Data kelompok berhasil disimpan.', data: group };
   });
 }
 
@@ -396,7 +397,7 @@ function handleSaveStudent_(payload) {
   return withLock_(function () {
     var student = payload.student;
     if (!student || !student.id || !student.groupId) {
-      return { ok: false, message: 'Data siswa wajib memilih kelas/kelompok terlebih dahulu.' };
+      return { ok: false, message: 'Data siswa wajib memilih kelompok terlebih dahulu.' };
     }
 
     var ss = getSpreadsheet_();
@@ -409,7 +410,7 @@ function handleSaveStudent_(payload) {
       nama: String(student.name || '').trim(),
       wa: sanitizeDigits_(student.parentWa),
       peran: String(student.teacherId || ''),
-      kelas: String(student.className || ''),
+      kelas: String(student.className || '').trim(),
       mapel: 'BTHQ',
       gender: student.gender === 'P' ? 'P' : 'L',
       aktif: Boolean(student.active),
@@ -468,6 +469,7 @@ function handleSaveAssessment_(payload) {
       studentId: String(asm.studentId),
       nis: String(meta.nis || ''),
       namaSiswa: String(meta.studentName || ''),
+      kelasSiswa: String(meta.className || ''),
       groupId: String(asm.groupId || ''),
       namaKelompok: String(meta.groupName || ''),
       teacherId: String(meta.teacherId || ''),
@@ -802,6 +804,7 @@ function handleSyncAllData_(payload) {
         studentId: String(asm.studentId),
         nis: String(meta.nis || ''),
         namaSiswa: String(meta.studentName || ''),
+        kelasSiswa: String(meta.className || ''),
         groupId: String(asm.groupId || ''),
         namaKelompok: String(meta.groupName || ''),
         teacherId: String(meta.teacherId || ''),

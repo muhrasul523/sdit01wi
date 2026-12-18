@@ -146,6 +146,7 @@ export const gasApi = {
     summaryMeta?: {
       nis: string;
       studentName: string;
+      className?: string;
       groupName: string;
       teacherId: string;
       tilawahAvg: number;
@@ -234,6 +235,7 @@ export const gasApi = {
         summaryMeta: {
           nis: string;
           studentName: string;
+          className?: string;
           groupName: string;
           teacherId: string;
           tilawahAvg: number;

@@ -111,6 +111,26 @@ export const ARABIC_FONT_OPTIONS: Array<{ value: string; label: string; cssFamil
   },
 ];
 
+export const DEFAULT_RAPOR_COLORS = {
+  tableHeaderBgColor: '#A5F3FC',
+  tableHeaderTextColor: '#000000',
+  tableBorderColor: '#000000',
+  sectionTitleColor: '#000000',
+  summaryRowBgColor: '#FFFFFF',
+};
+
+export function sanitizeHexColor(raw: string | undefined, fallback: string): string {
+  const val = String(raw || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(val)) return val.toUpperCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(val)) {
+    const r = val[1];
+    const g = val[2];
+    const b = val[3];
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return fallback;
+}
+
 export const DEFAULT_RAPOR_LAYOUT: RaporLayoutSettings = {
   paperSize: 'A4',
   marginTopMm: 10,
@@ -119,9 +139,97 @@ export const DEFAULT_RAPOR_LAYOUT: RaporLayoutSettings = {
   marginRightMm: 12,
   indoFontFamily: 'Calibri',
   indoFontSizePt: 11,
+  kopFontSizePt: 11,
+  tableHeaderFontSizePt: 10,
+  tableBodyFontSizePt: 10,
+  footerFontSizePt: 10,
   arabicFontFamily: 'Amiri',
-  arabicFontSizePt: 13,
+  arabicFontSizePt: 12.5,
+  arabicKopFontSizePt: 14,
+  ...DEFAULT_RAPOR_COLORS,
 };
+
+export function normalizeRaporLayout(
+  raw?: Partial<RaporLayoutSettings> | null
+): RaporLayoutSettings {
+  const baseIndo =
+    typeof raw?.indoFontSizePt === 'number' && Number.isFinite(raw.indoFontSizePt)
+      ? raw.indoFontSizePt
+      : DEFAULT_RAPOR_LAYOUT.indoFontSizePt;
+  const baseArabic =
+    typeof raw?.arabicFontSizePt === 'number' && Number.isFinite(raw.arabicFontSizePt)
+      ? raw.arabicFontSizePt
+      : DEFAULT_RAPOR_LAYOUT.arabicFontSizePt;
+  return {
+    paperSize:
+      raw?.paperSize === 'F4' || raw?.paperSize === 'Letter' || raw?.paperSize === 'A4'
+        ? raw.paperSize
+        : DEFAULT_RAPOR_LAYOUT.paperSize,
+    marginTopMm:
+      typeof raw?.marginTopMm === 'number' ? raw.marginTopMm : DEFAULT_RAPOR_LAYOUT.marginTopMm,
+    marginBottomMm:
+      typeof raw?.marginBottomMm === 'number'
+        ? raw.marginBottomMm
+        : DEFAULT_RAPOR_LAYOUT.marginBottomMm,
+    marginLeftMm:
+      typeof raw?.marginLeftMm === 'number' ? raw.marginLeftMm : DEFAULT_RAPOR_LAYOUT.marginLeftMm,
+    marginRightMm:
+      typeof raw?.marginRightMm === 'number'
+        ? raw.marginRightMm
+        : DEFAULT_RAPOR_LAYOUT.marginRightMm,
+    indoFontFamily: raw?.indoFontFamily || DEFAULT_RAPOR_LAYOUT.indoFontFamily,
+    indoFontSizePt: baseIndo,
+    kopFontSizePt: typeof raw?.kopFontSizePt === 'number' ? raw.kopFontSizePt : baseIndo,
+    tableHeaderFontSizePt:
+      typeof raw?.tableHeaderFontSizePt === 'number'
+        ? raw.tableHeaderFontSizePt
+        : Math.max(7, baseIndo - 1),
+    tableBodyFontSizePt:
+      typeof raw?.tableBodyFontSizePt === 'number'
+        ? raw.tableBodyFontSizePt
+        : Math.max(7, baseIndo - 1),
+    footerFontSizePt:
+      typeof raw?.footerFontSizePt === 'number'
+        ? raw.footerFontSizePt
+        : Math.max(7, baseIndo - 1),
+    arabicFontFamily: raw?.arabicFontFamily || DEFAULT_RAPOR_LAYOUT.arabicFontFamily,
+    arabicFontSizePt: baseArabic,
+    arabicKopFontSizePt:
+      typeof raw?.arabicKopFontSizePt === 'number' ? raw.arabicKopFontSizePt : baseArabic + 1.5,
+    tableHeaderBgColor: sanitizeHexColor(
+      raw?.tableHeaderBgColor,
+      DEFAULT_RAPOR_COLORS.tableHeaderBgColor
+    ),
+    tableHeaderTextColor: sanitizeHexColor(
+      raw?.tableHeaderTextColor,
+      DEFAULT_RAPOR_COLORS.tableHeaderTextColor
+    ),
+    tableBorderColor: sanitizeHexColor(
+      raw?.tableBorderColor,
+      DEFAULT_RAPOR_COLORS.tableBorderColor
+    ),
+    sectionTitleColor: sanitizeHexColor(
+      raw?.sectionTitleColor,
+      DEFAULT_RAPOR_COLORS.sectionTitleColor
+    ),
+    summaryRowBgColor: sanitizeHexColor(
+      raw?.summaryRowBgColor,
+      DEFAULT_RAPOR_COLORS.summaryRowBgColor
+    ),
+  };
+}
+
+export function resolveIndoFontCss(family: string): string {
+  const found = INDO_FONT_OPTIONS.find((f) => f.value === family || f.cssFamily === family);
+  if (found) return found.cssFamily;
+  return family ? `'${family}', Arial, sans-serif` : "Calibri, 'Segoe UI', Arial, sans-serif";
+}
+
+export function resolveArabicFontCss(family: string): string {
+  const found = ARABIC_FONT_OPTIONS.find((f) => f.value === family || f.cssFamily === family);
+  if (found) return found.cssFamily;
+  return family ? `'${family}', 'Amiri', serif` : "'Amiri', 'Traditional Arabic', serif";
+}
 
 export function createEmptyKhotData(): KhotScoreData {
   const pages: Record<string, number | null> = {};
@@ -434,6 +542,7 @@ export const INITIAL_DATABASE: AppDatabase = {
     ogImageUrl: DEFAULT_OG_IMAGE_URL,
     canonicalUrl: 'https://bthq-sdit01wi.muhrasul523.web.id/',
     nameCaseMode: 'CAPS',
+    teacherNameCaseMode: 'PROPER',
     raporLayout: { ...DEFAULT_RAPOR_LAYOUT },
     rootDriveFolderId: '',
     backupFolderId: DEFAULT_BACKUP_FOLDER_ID,

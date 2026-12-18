@@ -257,7 +257,7 @@ export const GradingPage: React.FC = () => {
         aspekScores: mergedAspek,
         notes: {
           ...existing.notes,
-          closingNote: FIXED_CLOSING_NOTE,
+          closingNote: existing.notes?.closingNote?.trim() || FIXED_CLOSING_NOTE,
         },
       });
     } else {
@@ -734,7 +734,10 @@ export const GradingPage: React.FC = () => {
       ...draft,
       semester: activeSemester,
       aspekScores: syncedAspekScores,
-      notes: { ...draft.notes, closingNote: FIXED_CLOSING_NOTE },
+      notes: {
+        ...draft.notes,
+        closingNote: draft.notes.closingNote.trim() || FIXED_CLOSING_NOTE,
+      },
     });
     setJustSaved(true);
     window.setTimeout(() => setJustSaved(false), 1600);
@@ -845,7 +848,7 @@ export const GradingPage: React.FC = () => {
             htmlFor="grading-group-select"
             className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
           >
-            1. Kelas / Kelompok
+            1. Kelompok
           </label>
           <select
             id="grading-group-select"
@@ -856,7 +859,7 @@ export const GradingPage: React.FC = () => {
             <option value="all">Semua Kelompok</option>
             {scopedGroups.map((g) => (
               <option key={g.id} value={g.id}>
-                {g.name} ({g.gradeLevel})
+                {g.name}
               </option>
             ))}
           </select>
@@ -877,7 +880,7 @@ export const GradingPage: React.FC = () => {
           >
             {activeStudents.map((st) => (
               <option key={st.id} value={st.id}>
-                {formatPersonName(st.name, nameMode)} — {st.halaqah} ({st.nis})
+                {formatPersonName(st.name, nameMode)} — Kelas {st.className || '-'} ({st.halaqah})
               </option>
             ))}
           </select>
@@ -940,6 +943,8 @@ export const GradingPage: React.FC = () => {
         })}
       </div>
 
+      {/* Animated Active Tab Content */}
+      <div key={activeTab} className="animate-tab-enter">
       {/* TAB 1: TILAWAH / MENGAJI (Includes Jenis Bacaan + Level Bacaan inside card) */}
       {activeTab === 'tilawah' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-5">
@@ -2089,18 +2094,45 @@ export const GradingPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Fixed Closing Template (Read-Only) */}
-          <div className="rounded-xl border border-sky-200/80 dark:border-cyan-900/50 bg-sky-50/70 dark:bg-slate-900/70 px-4 py-3 space-y-1">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-sky-300/80">
-              <Lock className="h-3 w-3" />
-              <span>Template Tetap Bagian Bawah Rapor</span>
+          {/* Editable Closing Note with Default Template */}
+          <div className="rounded-2xl border border-sky-200/80 dark:border-cyan-900/50 bg-sky-50/60 dark:bg-slate-900/65 p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="grading-closing-note"
+                className="text-xs font-bold text-slate-700 dark:text-sky-100"
+              >
+                Kalimat Penutup Bagian Bawah Rapor (Dapat Diedit)
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    notes: { ...draft.notes, closingNote: FIXED_CLOSING_NOTE },
+                  })
+                }
+                className="text-[11px] font-semibold text-sky-700 dark:text-cyan-300 hover:underline cursor-pointer"
+              >
+                Kembalikan Teks Bawaan
+              </button>
             </div>
-            <p className="text-xs sm:text-sm italic text-slate-800 dark:text-sky-100 text-center py-1">
-              {FIXED_CLOSING_NOTE}
-            </p>
+            <textarea
+              id="grading-closing-note"
+              rows={2}
+              value={draft.notes.closingNote || ''}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  notes: { ...draft.notes, closingNote: e.target.value },
+                })
+              }
+              placeholder={FIXED_CLOSING_NOTE}
+              className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-950/80 px-3.5 py-2.5 text-xs sm:text-sm italic text-slate-900 dark:text-sky-50 focus:border-sky-500 focus:outline-none"
+            />
           </div>
         </section>
       )}
+      </div>
 
       {/* Compact Footer Tab Navigation & Save */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2137,8 +2169,8 @@ export const GradingPage: React.FC = () => {
 
       {/* MODAL: TETAPKAN TARGET SURAH HAFALAN (JUZ 30 & JUZ 29) */}
       {targetModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4">
-          <div className="prism-glass w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl overflow-hidden shadow-2xl">
+        <div className="animate-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4">
+          <div className="animate-modal-enter prism-glass w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-sky-200/70 dark:border-cyan-900/50">
               <div>
                 <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-sky-50">
