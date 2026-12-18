@@ -1,6 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   createEmptyAssessment,
+  DEFAULT_BACKUP_FOLDER_ID,
+  DEFAULT_BACKUP_MAX_FILES,
+  DEFAULT_RAPOR_LAYOUT,
   INITIAL_DATABASE,
   normalizeSurahKey,
   SurahCatalogItem,
@@ -14,6 +17,7 @@ import {
   PredicateRule,
   RubricItem,
   SchoolSettings,
+  SemesterType,
   StudentAssessment,
   StudentRecord,
   TeacherUser,
@@ -21,8 +25,11 @@ import {
 import {
   applyRuntimeBranding,
   calculateOverallAssessment,
+  findStudentAssessment,
   formatPersonName,
+  getAssessmentKey,
   normalizePhoneKey,
+  resolveSyncedAspekScores,
   sanitizePhoneDigits,
 } from '../utils/formatters';
 
@@ -35,6 +42,9 @@ interface ToastNotice {
 interface AppContextValue {
   db: AppDatabase;
   currentUser: TeacherUser | null;
+  selectedSemester: SemesterType | null;
+  activeSemester: SemesterType;
+  setActiveSemester: (sem: SemesterType) => void;
   isDark: boolean;
   setIsDark: (dark: boolean) => void;
   isBooting: boolean;
@@ -53,6 +63,7 @@ interface AppContextValue {
   upsertStudent: (student: StudentRecord) => Promise<void>;
   deleteStudent: (studentId: string) => Promise<void>;
   saveAssessment: (assessment: StudentAssessment) => Promise<void>;
+  saveMultipleAssessments: (assessments: StudentAssessment[], notice?: string) => Promise<void>;
   applyTahfidzTargets: (studentIds: string[], targetSurahs: SurahCatalogItem[]) => Promise<void>;
   saveRubricConfig: (items: RubricItem[], rules: PredicateRule[]) => Promise<void>;
   saveSchoolSettings: (settings: SchoolSettings) => Promise<void>;
@@ -60,12 +71,35 @@ interface AppContextValue {
   initRemoteSheets: (customUrl?: string) => Promise<void>;
   refreshFromRemote: (customUrl?: string) => Promise<void>;
   pushLocalDataToRemote: (customUrl?: string) => Promise<void>;
+  runManualBackup: (customUrl?: string, folderId?: string, maxFiles?: number) => Promise<void>;
 }
 
 const THEME_KEY = 'bthq_theme_dark_v2';
 const SESSION_KEY = 'bthq_session_user_v2';
+const SEMESTER_KEY = 'bthq_active_semester_v1';
 
 const AppContext = createContext<AppContextValue | null>(null);
+
+function normalizeAssessmentsRecord(
+  raw: Record<string, StudentAssessment> | undefined
+): Record<string, StudentAssessment> {
+  if (!raw || typeof raw !== 'object') return {};
+  const next: Record<string, StudentAssessment> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (!val || !val.studentId) continue;
+    const sem: SemesterType = val.semester === 'Genap' ? 'Genap' : 'Ganjil';
+    const canonicalKey = getAssessmentKey(val.studentId, sem);
+    next[canonicalKey] = {
+      ...val,
+      semester: sem,
+    };
+    // Preserve key only if it already matches canonical
+    if (key === canonicalKey) {
+      next[key] = { ...val, semester: sem };
+    }
+  }
+  return next;
+}
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [db, setDb] = useState<AppDatabase>(() => {
@@ -75,9 +109,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...INITIAL_DATABASE,
       ...cached,
       groups: Array.isArray(cached.groups) ? cached.groups : INITIAL_DATABASE.groups,
+      assessments: normalizeAssessmentsRecord(cached.assessments),
       settings: {
         ...INITIAL_DATABASE.settings,
         ...(cached.settings || {}),
+        raporLayout: {
+          ...DEFAULT_RAPOR_LAYOUT,
+          ...(cached.settings?.raporLayout || {}),
+        },
+        backupFolderId: cached.settings?.backupFolderId || DEFAULT_BACKUP_FOLDER_ID,
+        backupMaxFiles: cached.settings?.backupMaxFiles || DEFAULT_BACKUP_MAX_FILES,
       },
     };
   });
@@ -90,6 +131,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return null;
     }
   });
+
+  const [selectedSemester, setSelectedSemesterState] = useState<SemesterType | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(SEMESTER_KEY);
+      if (saved === 'Ganjil' || saved === 'Genap') return saved;
+      return null;
+    } catch {
+      return null;
+    }
+  });
+
+  const activeSemester: SemesterType = selectedSemester || db.settings.semester || 'Ganjil';
+
+  const setActiveSemester = useCallback((sem: SemesterType) => {
+    setSelectedSemesterState(sem);
+    try {
+      sessionStorage.setItem(SEMESTER_KEY, sem);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
 
   const [isDark, setIsDarkState] = useState<boolean>(() => {
     const saved = localStorage.getItem(THEME_KEY);
@@ -154,11 +216,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : prev.predicateRules,
       assessments:
         remote.assessments && typeof remote.assessments === 'object'
-          ? remote.assessments
+          ? normalizeAssessmentsRecord(remote.assessments)
           : prev.assessments,
       settings: {
         ...prev.settings,
         ...(remote.settings || {}),
+        raporLayout: {
+          ...DEFAULT_RAPOR_LAYOUT,
+          ...(prev.settings.raporLayout || {}),
+          ...(remote.settings?.raporLayout || {}),
+        },
+        backupFolderId:
+          remote.settings?.backupFolderId || prev.settings.backupFolderId || DEFAULT_BACKUP_FOLDER_ID,
+        backupMaxFiles:
+          remote.settings?.backupMaxFiles || prev.settings.backupMaxFiles || DEFAULT_BACKUP_MAX_FILES,
         gasWebAppUrlOverride: prev.settings.gasWebAppUrlOverride,
       },
     }));
@@ -233,9 +304,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const assessmentsPayload = Object.values(db.assessments).map((asm) => {
           const student = db.students.find((s) => s.id === asm.studentId);
           const group = db.groups.find((g) => g.id === (asm.groupId || student?.groupId));
-          const summary = calculateOverallAssessment(asm, db.rubricItems, db.predicateRules);
+          const syncedAspek = resolveSyncedAspekScores(
+            asm,
+            db.rubricItems,
+            db.predicateRules,
+            db.settings.kkm
+          );
+          const cleanAsm: StudentAssessment = { ...asm, aspekScores: syncedAspek };
+          const summary = calculateOverallAssessment(cleanAsm, db.rubricItems, db.predicateRules);
           return {
-            assessment: asm,
+            assessment: cleanAsm,
             summaryMeta: {
               nis: student?.nis || '',
               studentName: student?.name || '',
@@ -285,7 +363,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (rawInput: string): Promise<{ ok: boolean; message: string }> => {
       const trimmed = rawInput.trim();
 
-      // Aturan khusus: Superadmin masuk cukup mengetik "." tanpa nomor WA
+      // Clear previous semester selection so user explicitly chooses Semester 1 or 2 after login
+      setSelectedSemesterState(null);
+      try {
+        sessionStorage.removeItem(SEMESTER_KEY);
+      } catch {
+        // ignore
+      }
+
       if (trimmed === '.') {
         const superUser =
           db.teachers.find((t) => t.role === 'superadmin') || {
@@ -311,7 +396,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: true, message: `Selamat datang, ${superUser.name}.` };
       }
 
-      // Untuk Guru wajib menggunakan nomor WA angka 0-9
       const digits = sanitizePhoneDigits(trimmed);
       if (digits.length < 9) {
         return { ok: false, message: 'Masukkan nomor WhatsApp yang valid (minimal 9 angka).' };
@@ -370,7 +454,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = useCallback(() => {
     setCurrentUser(null);
+    setSelectedSemesterState(null);
     localStorage.removeItem(SESSION_KEY);
+    try {
+      sessionStorage.removeItem(SEMESTER_KEY);
+    } catch {
+      // ignore
+    }
   }, []);
 
   const setNameCaseMode = useCallback((mode: NameCaseMode) => {
@@ -467,7 +557,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const groups = exists
           ? prev.groups.map((g) => (g.id === group.id ? group : g))
           : [...prev.groups, group];
-        // Perbarui nama kelas/halaqah pada siswa yang terhubung ke kelompok ini
         const students = prev.students.map((st) =>
           st.groupId === group.id
             ? {
@@ -534,6 +623,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDb((prev) => {
         const nextAssessments = { ...prev.assessments };
         delete nextAssessments[studentId];
+        delete nextAssessments[getAssessmentKey(studentId, 'Ganjil')];
+        delete nextAssessments[getAssessmentKey(studentId, 'Genap')];
         return {
           ...prev,
           students: prev.students.filter((s) => s.id !== studentId),
@@ -552,11 +643,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const saveAssessment = useCallback(
     async (assessment: StudentAssessment) => {
+      const sem: SemesterType = assessment.semester === 'Genap' ? 'Genap' : activeSemester;
+      const syncedAspek = resolveSyncedAspekScores(
+        { ...assessment, semester: sem },
+        db.rubricItems,
+        db.predicateRules,
+        db.settings.kkm
+      );
       const stamped: StudentAssessment = {
         ...assessment,
+        id: `asm-${assessment.studentId}-${sem}`,
+        semester: sem,
+        aspekScores: syncedAspek,
         updatedAt: new Date().toISOString(),
         updatedBy: currentUser?.name || assessment.updatedBy,
       };
+      const storageKey = getAssessmentKey(stamped.studentId, sem);
       const student = db.students.find((s) => s.id === stamped.studentId);
       const group = db.groups.find((g) => g.id === (stamped.groupId || student?.groupId));
       const summary = calculateOverallAssessment(stamped, db.rubricItems, db.predicateRules);
@@ -565,7 +667,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...prev,
         assessments: {
           ...prev.assessments,
-          [stamped.studentId]: stamped,
+          [storageKey]: stamped,
         },
       }));
 
@@ -586,7 +688,91 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast('error', 'Gagal menyimpan nilai. Periksa koneksi internet Anda.');
       }
     },
-    [currentUser?.name, db.groups, db.predicateRules, db.rubricItems, db.students, effectiveGasUrl, showToast]
+    [
+      activeSemester,
+      currentUser?.name,
+      db.groups,
+      db.predicateRules,
+      db.rubricItems,
+      db.settings.kkm,
+      db.students,
+      effectiveGasUrl,
+      showToast,
+    ]
+  );
+
+  const saveMultipleAssessments = useCallback(
+    async (assessments: StudentAssessment[], notice?: string) => {
+      if (assessments.length === 0) return;
+      const nowIso = new Date().toISOString();
+      const updatedMap: Record<string, StudentAssessment> = {};
+
+      for (const asm of assessments) {
+        const sem: SemesterType = asm.semester === 'Genap' ? 'Genap' : activeSemester;
+        const syncedAspek = resolveSyncedAspekScores(
+          { ...asm, semester: sem },
+          db.rubricItems,
+          db.predicateRules,
+          db.settings.kkm
+        );
+        const stamped: StudentAssessment = {
+          ...asm,
+          id: `asm-${asm.studentId}-${sem}`,
+          semester: sem,
+          aspekScores: syncedAspek,
+          updatedAt: nowIso,
+          updatedBy: currentUser?.name || asm.updatedBy,
+        };
+        updatedMap[getAssessmentKey(stamped.studentId, sem)] = stamped;
+      }
+
+      setDb((prev) => ({
+        ...prev,
+        assessments: {
+          ...prev.assessments,
+          ...updatedMap,
+        },
+      }));
+
+      showToast(
+        'success',
+        notice || `Nilai berhasil disimpan untuk ${assessments.length} siswa.`
+      );
+
+      if (!effectiveGasUrl) return;
+
+      for (const stamped of Object.values(updatedMap)) {
+        const student = db.students.find((s) => s.id === stamped.studentId);
+        const group = db.groups.find((g) => g.id === (stamped.groupId || student?.groupId));
+        const summary = calculateOverallAssessment(stamped, db.rubricItems, db.predicateRules);
+        try {
+          await gasApi.saveAssessment(effectiveGasUrl, stamped, {
+            nis: student?.nis || '',
+            studentName: student?.name || '',
+            groupName: group?.name || student?.halaqah || '',
+            teacherId: group?.teacherId || student?.teacherId || '',
+            tilawahAvg: summary.tilawahAvg,
+            tahfidzAvg: summary.tahfidzAvg,
+            aspekAvg: summary.aspekAvg,
+            overallAvg: summary.overallAvg,
+            predicateLetter: summary.predicate.letter,
+          });
+        } catch {
+          // Background sync failure ignored so UI remains responsive
+        }
+      }
+    },
+    [
+      activeSemester,
+      currentUser?.name,
+      db.groups,
+      db.predicateRules,
+      db.rubricItems,
+      db.settings.kkm,
+      db.students,
+      effectiveGasUrl,
+      showToast,
+    ]
   );
 
   const applyTahfidzTargets = useCallback(
@@ -599,12 +785,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const student = db.students.find((s) => s.id === sid);
         if (!student) continue;
         const base =
-          db.assessments[sid] ||
+          findStudentAssessment(db.assessments, sid, activeSemester) ||
           createEmptyAssessment(
             sid,
             student.groupId,
             db.rubricItems,
-            db.settings.semester,
+            activeSemester,
             db.settings.academicYear,
             currentUser?.name || 'Pengajar BTHQ'
           );
@@ -629,12 +815,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           };
         });
 
-        updatedMap[sid] = {
+        const draftAsm: StudentAssessment = {
           ...base,
+          id: `asm-${sid}-${activeSemester}`,
+          semester: activeSemester,
           tahfidzSurahs: nextSurahs,
           updatedBy: currentUser?.name || base.updatedBy,
           updatedAt: nowIso,
         };
+        draftAsm.aspekScores = resolveSyncedAspekScores(
+          draftAsm,
+          db.rubricItems,
+          db.predicateRules,
+          db.settings.kkm
+        );
+
+        updatedMap[getAssessmentKey(sid, activeSemester)] = draftAsm;
       }
 
       setDb((prev) => ({
@@ -648,12 +844,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const countStudents = Object.keys(updatedMap).length;
       showToast(
         'success',
-        `Target hafalan (${targetSurahs.length} surah) diterapkan untuk ${countStudents} siswa.`
+        `Target hafalan (${targetSurahs.length} surah) diterapkan untuk ${countStudents} siswa (Semester ${activeSemester}).`
       );
 
       if (!effectiveGasUrl) return;
 
-      // Background save without blocking UI
       for (const stamped of Object.values(updatedMap)) {
         const student = db.students.find((s) => s.id === stamped.studentId);
         const group = db.groups.find((g) => g.id === (stamped.groupId || student?.groupId));
@@ -676,13 +871,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [
+      activeSemester,
       currentUser?.name,
       db.assessments,
       db.groups,
       db.predicateRules,
       db.rubricItems,
       db.settings.academicYear,
-      db.settings.semester,
+      db.settings.kkm,
       db.students,
       effectiveGasUrl,
       showToast,
@@ -766,10 +962,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [db.settings.gasWebAppUrlOverride, effectiveGasUrl, applyRemoteSnapshot, showToast]
   );
 
+  const runManualBackup = useCallback(
+    async (customUrl?: string, folderId?: string, maxFiles?: number) => {
+      const targetUrl = (customUrl || '').trim() || effectiveGasUrl;
+      if (!targetUrl) {
+        showToast('info', 'Masukkan URL Web App Apps Script terlebih dahulu.');
+        return;
+      }
+      try {
+        const res = await gasApi.runManualBackup(
+          targetUrl,
+          folderId || db.settings.backupFolderId || DEFAULT_BACKUP_FOLDER_ID,
+          maxFiles || db.settings.backupMaxFiles || DEFAULT_BACKUP_MAX_FILES
+        );
+        showToast(res.ok ? 'success' : 'error', res.message);
+      } catch {
+        showToast('error', 'Gagal membuat salinan backup Spreadsheet ke Google Drive.');
+      }
+    },
+    [db.settings.backupFolderId, db.settings.backupMaxFiles, effectiveGasUrl, showToast]
+  );
+
   const value = useMemo<AppContextValue>(
     () => ({
       db,
       currentUser,
+      selectedSemester,
+      activeSemester,
+      setActiveSemester,
       isDark,
       setIsDark,
       isBooting,
@@ -788,6 +1008,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       upsertStudent,
       deleteStudent,
       saveAssessment,
+      saveMultipleAssessments,
       applyTahfidzTargets,
       saveRubricConfig,
       saveSchoolSettings,
@@ -795,10 +1016,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       initRemoteSheets,
       refreshFromRemote,
       pushLocalDataToRemote,
+      runManualBackup,
     }),
     [
       db,
       currentUser,
+      selectedSemester,
+      activeSemester,
+      setActiveSemester,
       isDark,
       setIsDark,
       isBooting,
@@ -817,6 +1042,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       upsertStudent,
       deleteStudent,
       saveAssessment,
+      saveMultipleAssessments,
       applyTahfidzTargets,
       saveRubricConfig,
       saveSchoolSettings,
@@ -824,6 +1050,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       initRemoteSheets,
       refreshFromRemote,
       pushLocalDataToRemote,
+      runManualBackup,
     ]
   );
 

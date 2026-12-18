@@ -1,12 +1,48 @@
 import {
+  GEMAR_MONTHS_BY_SEMESTER,
+  KHOT_PAGE_KEYS,
+} from '../data/seedData';
+import {
   AspekScoreEntry,
+  GemarTilawahData,
+  KhotScoreData,
   NameCaseMode,
   PredicateRule,
   RubricItem,
+  SemesterType,
   StudentAssessment,
   TahfidzSurahEntry,
   TilawahScoreEntry,
 } from '../types/bthq';
+
+/**
+ * Composite storage key isolating Semester 1 (Ganjil) and Semester 2 (Genap) assessments.
+ */
+export function getAssessmentKey(studentId: string, semester: SemesterType): string {
+  return `${studentId}__${semester}`;
+}
+
+/**
+ * Retrieve a student's assessment for the active semester, with backward-compatible legacy lookup.
+ */
+export function findStudentAssessment(
+  assessments: Record<string, StudentAssessment>,
+  studentId: string,
+  semester: SemesterType
+): StudentAssessment | undefined {
+  const compositeKey = getAssessmentKey(studentId, semester);
+  if (assessments[compositeKey]) {
+    return assessments[compositeKey];
+  }
+  const legacy = assessments[studentId];
+  if (legacy) {
+    const legacySem = legacy.semester === 'Genap' ? 'Genap' : 'Ganjil';
+    if (legacySem === semester) {
+      return legacy;
+    }
+  }
+  return undefined;
+}
 
 /**
  * Strip all non-numeric characters so WA input strictly accepts 0-9.
@@ -68,7 +104,7 @@ export function generateNextStudentNis(
 /**
  * Format person name according to CAPS or PROPER mode.
  * Special Proper Case rule: characters immediately following a single/double quote (' or ")
- * MUST remain lowercase (e.g., "syafi'i" -> "Syafi'i", "ma'ruf" -> "Ma'ruf", "al-'aziz" -> "Al-'aziz").
+ * MUST remain lowercase (e.g., "syafi'i" -> "Syafi'i", "ma'ruf" -> "Ma'ruf").
  */
 export function formatPersonName(raw: string, mode: NameCaseMode): string {
   if (!raw) return '';
@@ -88,7 +124,6 @@ export function formatPersonName(raw: string, mode: NameCaseMode): string {
 
     if (isQuote) {
       result += ch;
-      // Character immediately after a quote must NOT be capitalized
       capitalizeNext = false;
     } else if (isWordBoundary) {
       result += ch;
@@ -103,6 +138,46 @@ export function formatPersonName(raw: string, mode: NameCaseMode): string {
   }
 
   return result;
+}
+
+/**
+ * Format YYYY-MM-DD date string to Indonesian long date (e.g., "23 Desember 2026").
+ */
+const ID_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+export function formatIndonesianDateFromIso(isoDate: string): string {
+  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return isoDate;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  if (monthIdx < 0 || monthIdx > 11 || !day || !year) return isoDate;
+  return `${day} ${ID_MONTHS[monthIdx]} ${year}`;
+}
+
+export function parseIndonesianDateToIso(text: string): string {
+  const trimmed = text.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const match = trimmed.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+  if (!match) return '';
+  const day = Number(match[1]);
+  const monthIdx = ID_MONTHS.findIndex((m) => m.toLowerCase() === match[2].toLowerCase());
+  const year = Number(match[3]);
+  if (monthIdx < 0 || !day || !year) return '';
+  return `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 /**
@@ -210,6 +285,169 @@ export function calculateTahfidzSummary(surahs: TahfidzSurahEntry[], rules: Pred
 }
 
 /**
+ * Calculate Nilai Khot summary:
+ * - Only non-null page cells are averaged (blank cells ignored; explicit 0 IS counted).
+ * - Nilai Rapor = Math.round((rawPagesAvg + sasScore) / 2) when SAS is entered.
+ */
+export function calculateKhotSummary(khot: KhotScoreData | undefined, rules: PredicateRule[]) {
+  const pages = khot?.pages || {};
+  const filledValues: number[] = [];
+  for (const key of KHOT_PAGE_KEYS) {
+    const val = pages[key];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      filledValues.push(val);
+    }
+  }
+  const filledCount = filledValues.length;
+  const rawAverage =
+    filledCount > 0 ? filledValues.reduce((acc, v) => acc + v, 0) / filledCount : null;
+  const average = rawAverage !== null ? Math.round(rawAverage) : null;
+  const sasScore =
+    typeof khot?.sasScore === 'number' && Number.isFinite(khot.sasScore) ? khot.sasScore : null;
+
+  let raporScore = 0;
+  let hasScore = false;
+  if (rawAverage !== null && sasScore !== null) {
+    raporScore = Math.round((rawAverage + sasScore) / 2);
+    hasScore = true;
+  } else if (rawAverage !== null) {
+    raporScore = Math.round(rawAverage);
+    hasScore = true;
+  }
+
+  return {
+    filledCount,
+    rawAverage,
+    average,
+    sasScore,
+    raporScore,
+    hasScore,
+    predicate: getPredicate(raporScore, rules),
+  };
+}
+
+/**
+ * Exact Gemar Tilawah monthly total -> Nilai Konversi table:
+ * 0 -> 0 | 1-2 -> 75 | 3-4 -> 76 | ... | 37-38 -> 93 | 39 -> 94 | >= 40 -> 95
+ */
+export function convertGemarTilawahCount(totalCount: number): number {
+  const n = Math.max(0, Math.floor(Number(totalCount) || 0));
+  if (n <= 0) return 0;
+  if (n >= 40) return 95;
+  if (n === 39) return 94;
+  return 75 + Math.floor((n - 1) / 2);
+}
+
+/**
+ * Calculate Gemar Tilawah summary for the active semester:
+ * - Semester 1 (Ganjil): Juli, Agustus, September, Oktober, November
+ * - Semester 2 (Genap): Januari, Februari, Maret, April, Mei
+ * - Nilai Rapor = Nilai Konversi + Plus (default Plus = 0)
+ */
+export function calculateGemarTilawahSummary(
+  gemar: GemarTilawahData | undefined,
+  semester: SemesterType,
+  rules: PredicateRule[]
+) {
+  const monthNames = GEMAR_MONTHS_BY_SEMESTER[semester] || GEMAR_MONTHS_BY_SEMESTER.Ganjil;
+  const monthsMap = gemar?.months || {};
+  let totalCount = 0;
+  for (const m of monthNames) {
+    const val = Math.max(0, Math.floor(Number(monthsMap[m] ?? 0) || 0));
+    totalCount += val;
+  }
+  const conversion = convertGemarTilawahCount(totalCount);
+  const plus = Math.round(Number(gemar?.plus ?? 0) || 0);
+  const raporScore = Math.max(0, conversion + plus);
+  return {
+    monthNames,
+    totalCount,
+    conversion,
+    plus,
+    raporScore,
+    predicate: getPredicate(raporScore, rules),
+  };
+}
+
+/**
+ * Auto-sync read-only Aspek rows (Bacaan Al-Qur'an, Hafalan Al-Qur'an, Menulis/Khot, Gemar Tilawah)
+ * from their respective source indicators so Grading, Rekap, Dashboard, and Rapor are always 100% consistent.
+ */
+export function resolveSyncedAspekScores(
+  assessment: StudentAssessment,
+  rubricItems: RubricItem[],
+  rules: PredicateRule[],
+  kkm = 75
+): AspekScoreEntry[] {
+  const semester: SemesterType = assessment.semester === 'Genap' ? 'Genap' : 'Ganjil';
+  const tilawahAvg = Math.round(
+    calculateTilawahSummary(assessment.tilawahScores, rubricItems, rules).average
+  );
+  const tahfidzAvg = Math.round(calculateTahfidzSummary(assessment.tahfidzSurahs, rules).average);
+  const khotRes = calculateKhotSummary(assessment.khot, rules);
+  const gemarRes = calculateGemarTilawahSummary(assessment.gemarTilawah, semester, rules);
+
+  const aspekRubrics = rubricItems
+    .filter((r) => r.category === 'aspek' && r.active)
+    .sort((a, b) => a.order - b.order);
+
+  return aspekRubrics.map((rub) => {
+    const existing = assessment.aspekScores.find((s) => s.rubricId === rub.id);
+
+    if (rub.code === 'ASP_BACAAN') {
+      return {
+        rubricId: rub.id,
+        score: tilawahAvg,
+        passed: tilawahAvg >= kkm,
+        notApplicable: false,
+        customNote: '',
+      };
+    }
+    if (rub.code === 'ASP_HAFALAN') {
+      return {
+        rubricId: rub.id,
+        score: tahfidzAvg,
+        passed: tahfidzAvg >= kkm,
+        notApplicable: false,
+        customNote: '',
+      };
+    }
+    if (rub.code === 'ASP_MENULIS') {
+      // Fallback to existing score only if khot has not been filled yet and legacy manual score exists
+      const score = khotRes.hasScore ? khotRes.raporScore : existing?.score ?? 0;
+      return {
+        rubricId: rub.id,
+        score,
+        passed: score >= kkm,
+        notApplicable: false,
+        customNote: '',
+      };
+    }
+    if (rub.code === 'ASP_GEMAR') {
+      const hasGemar = gemarRes.totalCount > 0 || gemarRes.plus !== 0;
+      const score = hasGemar ? gemarRes.raporScore : existing?.score ?? 0;
+      return {
+        rubricId: rub.id,
+        score,
+        passed: score >= kkm,
+        notApplicable: false,
+        customNote: '',
+      };
+    }
+
+    return (
+      existing || {
+        rubricId: rub.id,
+        score: 0,
+        passed: false,
+        notApplicable: rub.code === 'ASP_GHORIB' || rub.code === 'ASP_TAJWID',
+        customNote: rub.defaultNote || '',
+      }
+    );
+  });
+}
+
+/**
  * Calculate Aspek Pembelajaran Al-Qur'an summary (sum & pure arithmetic average).
  */
 export function calculateAspekSummary(
@@ -246,7 +484,7 @@ export function calculateAspekSummary(
 }
 
 /**
- * Compute overall BTHQ final composite score across Tilawah, Tahfidz, and Aspek.
+ * Compute overall BTHQ final composite score across Tilawah, Tahfidz, and synced Aspek.
  */
 export function calculateOverallAssessment(
   assessment: StudentAssessment | undefined,
@@ -264,8 +502,9 @@ export function calculateOverallAssessment(
     };
   }
   const tilawah = calculateTilawahSummary(assessment.tilawahScores, rubricItems, rules);
-  const tahfidz = calculateTahfidzSummary(assessment.tahfidzSurahs, rubricItems.length ? rules : rules);
-  const aspek = calculateAspekSummary(assessment.aspekScores, rubricItems, rules);
+  const tahfidz = calculateTahfidzSummary(assessment.tahfidzSurahs, rules);
+  const syncedAspek = resolveSyncedAspekScores(assessment, rubricItems, rules);
+  const aspek = calculateAspekSummary(syncedAspek, rubricItems, rules);
 
   const parts = [tilawah.average, tahfidz.average, aspek.average].filter((v) => v > 0);
   const overallAvg =

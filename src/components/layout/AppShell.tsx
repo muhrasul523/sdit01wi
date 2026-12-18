@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Settings,
   Sliders,
+  Table2,
   Users,
   X,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Beranda', shortLabel: 'Beranda', group: 'Utama', icon: LayoutDashboard },
   { to: '/grading', label: 'Input Nilai BTHQ', shortLabel: 'Nilai', group: 'Utama', icon: ClipboardEdit },
+  { to: '/rekap', label: 'Rekap Nilai', shortLabel: 'Rekap', group: 'Utama', icon: Table2 },
   { to: '/rapor', label: 'Rapor & Cetak PDF', shortLabel: 'Rapor', group: 'Utama', icon: FileText },
   { to: '/people', label: 'Kelas, Siswa & Guru', shortLabel: 'Kelas', group: 'Manajemen', icon: Users },
   {
@@ -58,6 +60,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const {
     db,
     currentUser,
+    activeSemester,
+    setActiveSemester,
     isDark,
     setIsDark,
     setNameCaseMode,
@@ -253,8 +257,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       {/* Main Content Viewport (Full screen up to 97%) */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="no-print sticky top-0 z-20 h-14 px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-4 bg-white/75 dark:bg-slate-950/70 backdrop-blur-xl border-b border-sky-200/60 dark:border-cyan-900/40">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="no-print sticky top-0 z-20 h-14 px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-2 sm:gap-4 bg-white/75 dark:bg-slate-950/70 backdrop-blur-xl border-b border-sky-200/60 dark:border-cyan-900/40">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -268,14 +272,48 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span className="font-bold text-slate-900 dark:text-sky-50 truncate">
                 {currentPage?.label || 'BTHQ Smart Grade'}
               </span>
-              <span className="hidden md:inline text-slate-400 dark:text-slate-600">/</span>
-              <span className="hidden md:inline text-xs text-slate-500 dark:text-sky-300/80 whitespace-nowrap">
-                Semester {db.settings.semester} · {db.settings.academicYear}
+              <span className="hidden xl:inline text-slate-400 dark:text-slate-600">/</span>
+              <span className="hidden xl:inline text-xs text-slate-500 dark:text-sky-300/80 whitespace-nowrap">
+                {db.settings.academicYear}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Quick 1-Click Semester 1 / Semester 2 Switcher */}
+            <div
+              role="radiogroup"
+              aria-label="Pilih Semester Aktif"
+              className="inline-flex items-center h-9 p-0.5 rounded-xl bg-sky-100/85 dark:bg-slate-900/85 border border-sky-200/80 dark:border-cyan-800/50"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeSemester === 'Ganjil'}
+                onClick={() => setActiveSemester('Ganjil')}
+                className={`h-full px-2.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  activeSemester === 'Ganjil'
+                    ? 'prism-cta text-white shadow-xs'
+                    : 'text-slate-600 dark:text-sky-300/80 hover:text-slate-900 dark:hover:text-sky-50'
+                }`}
+              >
+                Sem 1
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={activeSemester === 'Genap'}
+                onClick={() => setActiveSemester('Genap')}
+                className={`h-full px-2.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  activeSemester === 'Genap'
+                    ? 'prism-cta text-white shadow-xs'
+                    : 'text-slate-600 dark:text-sky-300/80 hover:text-slate-900 dark:hover:text-sky-50'
+                }`}
+              >
+                Sem 2
+              </button>
+            </div>
+
             {isConnectedRemote && (
               <button
                 type="button"
@@ -286,12 +324,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-900/75 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60 whitespace-nowrap"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">{refreshing ? 'Memuat…' : 'Perbarui'}</span>
+                <span className="hidden md:inline">{refreshing ? 'Memuat…' : 'Perbarui'}</span>
               </button>
             )}
             <NavLink
               to="/grading"
-              className="prism-cta inline-flex items-center gap-1.5 h-9 rounded-xl px-3.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex prism-cta items-center gap-1.5 h-9 rounded-xl px-3.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
             >
               <ClipboardEdit className="h-3.5 w-3.5" />
               <span>Input Nilai</span>
@@ -304,13 +342,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Mobile Bottom Navigation Bar (5 quick items) */}
       <nav
         aria-label="Menu Cepat"
         className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/90 dark:bg-slate-950/92 backdrop-blur-xl border-t border-sky-200/70 dark:border-cyan-900/50 pb-safe"
       >
-        <div className="grid grid-cols-4 h-[58px]">
-          {visibleItems.slice(0, 4).map((item) => {
+        <div className="grid grid-cols-5 h-[58px]">
+          {visibleItems.slice(0, 5).map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -318,7 +356,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 to={item.to}
                 end={item.to === '/'}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                  `flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors ${
                     isActive
                       ? 'text-sky-700 dark:text-cyan-300'
                       : 'text-slate-500 dark:text-slate-400'

@@ -1,7 +1,143 @@
-import { AppDatabase, RubricItem, StudentAssessment } from '../types/bthq';
+import {
+  AppDatabase,
+  GemarTilawahData,
+  KhotScoreData,
+  RaporLayoutSettings,
+  ReadingMethod,
+  RubricItem,
+  SemesterType,
+  StudentAssessment,
+} from '../types/bthq';
 
 export const DEFAULT_EMBLEM_URL = './pwa-192x192.png';
 export const DEFAULT_OG_IMAGE_URL = './og-preview.png';
+export const DEFAULT_BACKUP_FOLDER_ID = '13QF694Gt62UZhUKMt5dVn7AFM-w20GkD';
+export const DEFAULT_BACKUP_MAX_FILES = 100;
+
+export const FIXED_CLOSING_NOTE =
+  'Alhamdulillah, ananda telah berusaha dengan baik. Semoga Allah mudahkan pencapaian target berikutnya. Barakallahu fiik.';
+
+export const WAFA_LEVEL_OPTIONS: string[] = [
+  'Wafa 1',
+  'Wafa 2',
+  'Wafa 3',
+  'Wafa 4',
+  'Wafa 5',
+  'Wafa Ghorib',
+  'Wafa Tajwid',
+];
+
+export const DIROSA_LEVEL_OPTIONS: string[] = [
+  'Dirosa Anak 1',
+  'Dirosa Anak 2',
+  'Dirosa Anak 3',
+  'Dirosa Anak 4',
+  'Tahsin',
+];
+
+export const TILAWAH_LEVEL_OPTIONS: string[] = [...WAFA_LEVEL_OPTIONS, ...DIROSA_LEVEL_OPTIONS];
+
+export function inferReadingMethod(level?: string, explicit?: ReadingMethod): ReadingMethod {
+  if (explicit === 'wafa' || explicit === 'dirosa_anak') return explicit;
+  const clean = String(level || '').trim().toLowerCase();
+  if (clean.includes('dirosa') || clean.includes('tahsin')) return 'dirosa_anak';
+  return 'wafa';
+}
+
+export function normalizeTilawahLevel(level: string | undefined, method: ReadingMethod): string {
+  const raw = String(level || '').trim();
+  const lower = raw.toLowerCase();
+  if (method === 'dirosa_anak') {
+    if (lower === 'dirosa 1') return 'Dirosa Anak 1';
+    if (lower === 'dirosa 2') return 'Dirosa Anak 2';
+    if (lower === 'dirosa 3') return 'Dirosa Anak 3';
+    if (lower === 'dirosa 4') return 'Dirosa Anak 4';
+    const match = DIROSA_LEVEL_OPTIONS.find((opt) => opt.toLowerCase() === lower);
+    return match || DIROSA_LEVEL_OPTIONS[0];
+  }
+  if (lower === 'wafa gharib') return 'Wafa Ghorib';
+  const match = WAFA_LEVEL_OPTIONS.find((opt) => opt.toLowerCase() === lower);
+  return match || WAFA_LEVEL_OPTIONS[0];
+}
+
+export const KHOT_PAGE_KEYS: string[] = [
+  '1-2',
+  '3-4',
+  '5-6',
+  '7-8',
+  '9-10',
+  '11-12',
+  '13-14',
+  '15-16',
+  '17-18',
+  '19-20',
+  '21-22',
+];
+
+export const GEMAR_MONTHS_BY_SEMESTER: Record<SemesterType, string[]> = {
+  Ganjil: ['Juli', 'Agustus', 'September', 'Oktober', 'November'],
+  Genap: ['Januari', 'Februari', 'Maret', 'April', 'Mei'],
+};
+
+export const INDO_FONT_OPTIONS: Array<{ value: string; label: string; cssFamily: string }> = [
+  {
+    value: 'Plus Jakarta Sans',
+    label: 'Plus Jakarta Sans (Modern)',
+    cssFamily: "'Plus Jakarta Sans', Arial, sans-serif",
+  },
+  { value: 'Calibri', label: 'Calibri (Standar Excel)', cssFamily: "Calibri, 'Segoe UI', Arial, sans-serif" },
+  { value: 'Arial', label: 'Arial', cssFamily: 'Arial, Helvetica, sans-serif' },
+  { value: 'Times New Roman', label: 'Times New Roman', cssFamily: "'Times New Roman', Times, serif" },
+  { value: 'Tahoma', label: 'Tahoma', cssFamily: 'Tahoma, Geneva, sans-serif' },
+  { value: 'Segoe UI', label: 'Segoe UI', cssFamily: "'Segoe UI', Arial, sans-serif" },
+];
+
+export const ARABIC_FONT_OPTIONS: Array<{ value: string; label: string; cssFamily: string }> = [
+  { value: 'Amiri', label: 'Amiri (Klasik Rapor)', cssFamily: "'Amiri', 'Traditional Arabic', serif" },
+  {
+    value: 'Noto Naskh Arabic',
+    label: 'Noto Naskh Arabic (Bersih)',
+    cssFamily: "'Noto Naskh Arabic', 'Amiri', serif",
+  },
+  {
+    value: 'Scheherazade New',
+    label: 'Scheherazade New (Mushaf)',
+    cssFamily: "'Scheherazade New', 'Amiri', serif",
+  },
+  {
+    value: 'Traditional Arabic',
+    label: 'Traditional Arabic (Windows)',
+    cssFamily: "'Traditional Arabic', 'Amiri', serif",
+  },
+];
+
+export const DEFAULT_RAPOR_LAYOUT: RaporLayoutSettings = {
+  paperSize: 'A4',
+  marginTopMm: 10,
+  marginBottomMm: 10,
+  marginLeftMm: 12,
+  marginRightMm: 12,
+  indoFontFamily: 'Calibri',
+  indoFontSizePt: 11,
+  arabicFontFamily: 'Amiri',
+  arabicFontSizePt: 13,
+};
+
+export function createEmptyKhotData(): KhotScoreData {
+  const pages: Record<string, number | null> = {};
+  for (const key of KHOT_PAGE_KEYS) {
+    pages[key] = null;
+  }
+  return { pages, sasScore: null };
+}
+
+export function createEmptyGemarTilawahData(semester: SemesterType): GemarTilawahData {
+  const months: Record<string, number> = {};
+  for (const m of GEMAR_MONTHS_BY_SEMESTER[semester]) {
+    months[m] = 0;
+  }
+  return { months, plus: 0 };
+}
 
 export const DEFAULT_RUBRIC_ITEMS: RubricItem[] = [
   // 1. Tilawah / Mengaji
@@ -84,7 +220,7 @@ export const DEFAULT_RUBRIC_ITEMS: RubricItem[] = [
     weight: 20,
     order: 1,
     active: true,
-    defaultNote: 'Kualitas tilawah harian sesuai jenjang Wafa.',
+    defaultNote: 'Otomatis dari rata-rata Tilawah / Mengaji.',
   },
   {
     id: 'rub-asp-2',
@@ -95,7 +231,7 @@ export const DEFAULT_RUBRIC_ITEMS: RubricItem[] = [
     weight: 20,
     order: 2,
     active: true,
-    defaultNote: 'Pencapaian setoran target surah semester.',
+    defaultNote: 'Otomatis dari rata-rata Tahfidz / Hafalan.',
   },
   {
     id: 'rub-asp-3',
@@ -106,7 +242,7 @@ export const DEFAULT_RUBRIC_ITEMS: RubricItem[] = [
     weight: 15,
     order: 3,
     active: true,
-    defaultNote: 'Kerapian imla dan kaidah khat dasar Arab.',
+    defaultNote: 'Otomatis dari Nilai Rapor Khot.',
   },
   {
     id: 'rub-asp-4',
@@ -117,18 +253,18 @@ export const DEFAULT_RUBRIC_ITEMS: RubricItem[] = [
     weight: 15,
     order: 4,
     active: true,
-    defaultNote: 'Adab, kedisiplinan, dan antusiasme murojaah.',
+    defaultNote: 'Otomatis dari Nilai Rapor Gemar Tilawah.',
   },
   {
     id: 'rub-asp-5',
     category: 'aspek',
     code: 'ASP_GHORIB',
-    name: 'Wafa Gharib',
+    name: 'Wafa Ghorib',
     arabicName: 'الغريب',
     weight: 0,
     order: 5,
     active: true,
-    defaultNote: 'Belum Wafa Gharib',
+    defaultNote: 'Belum Wafa Ghorib',
   },
   {
     id: 'rub-asp-6',
@@ -141,22 +277,6 @@ export const DEFAULT_RUBRIC_ITEMS: RubricItem[] = [
     active: true,
     defaultNote: 'Belum Wafa Tajwid',
   },
-];
-
-export const TILAWAH_LEVEL_OPTIONS: string[] = [
-  'Wafa 1',
-  'Wafa 2',
-  'Wafa 3',
-  'Wafa 4',
-  'Wafa 5',
-  'Wafa Gharib',
-  'Wafa Tajwid',
-  "Al-Qur'an",
-  'Dirosa 1',
-  'Dirosa 2',
-  'Dirosa 3',
-  'Dirosa 4',
-  'Tahsin',
 ];
 
 export interface SurahCatalogItem {
@@ -281,10 +401,6 @@ export const DEFAULT_PREDICATE_RULES = [
   },
 ];
 
-/**
- * Kondisi awal aplikasi BERSIH (kosong tanpa data dummy guru, kelompok, siswa, maupun nilai).
- * Seluruh data entitas hanya muncul setelah ditambahkan pengguna atau dimuat dari Spreadsheet.
- */
 export const INITIAL_DATABASE: AppDatabase = {
   teachers: [],
   groups: [],
@@ -300,7 +416,6 @@ export const INITIAL_DATABASE: AppDatabase = {
     city: 'Makassar',
     principalTitle: 'Kepala Satuan Pendidikan',
     principalName: 'Drs. Jasman Ali Nur',
-    principalNip: '',
     academicYear: '2026 - 2027',
     arabicAcademicYear: '٢٠٢٦ - ٢٠٢٧',
     semester: 'Ganjil',
@@ -319,7 +434,10 @@ export const INITIAL_DATABASE: AppDatabase = {
     ogImageUrl: DEFAULT_OG_IMAGE_URL,
     canonicalUrl: 'https://bthq-sdit01wi.muhrasul523.web.id/',
     nameCaseMode: 'CAPS',
+    raporLayout: { ...DEFAULT_RAPOR_LAYOUT },
     rootDriveFolderId: '',
+    backupFolderId: DEFAULT_BACKUP_FOLDER_ID,
+    backupMaxFiles: DEFAULT_BACKUP_MAX_FILES,
     driveFolders: [
       {
         id: 'drv-1',
@@ -360,23 +478,26 @@ export function createEmptyAssessment(
   studentId: string,
   groupId: string,
   rubricItems: RubricItem[],
-  semester: string,
+  semester: SemesterType,
   academicYear: string,
   updatedBy: string
 ): StudentAssessment {
   return {
-    id: `asm-${studentId}`,
+    id: `asm-${studentId}-${semester}`,
     studentId,
     groupId,
     subject: 'BTHQ',
     semester,
     academicYear,
-    tilawahLevel: 'Wafa 4',
+    readingMethod: 'wafa',
+    tilawahLevel: 'Wafa 1',
     tilawahScores: rubricItems
       .filter((r) => r.category === 'tilawah' && r.active)
       .sort((a, b) => a.order - b.order)
       .map((r) => ({ rubricId: r.id, score: 0, passed: false })),
     tahfidzSurahs: [],
+    khot: createEmptyKhotData(),
+    gemarTilawah: createEmptyGemarTilawahData(semester),
     aspekScores: rubricItems
       .filter((r) => r.category === 'aspek' && r.active)
       .sort((a, b) => a.order - b.order)
@@ -387,7 +508,7 @@ export function createEmptyAssessment(
         notApplicable: r.code === 'ASP_GHORIB' || r.code === 'ASP_TAJWID',
         customNote:
           r.code === 'ASP_GHORIB'
-            ? 'Belum Wafa Gharib'
+            ? 'Belum Wafa Ghorib'
             : r.code === 'ASP_TAJWID'
               ? 'Belum Wafa Tajwid'
               : '',
@@ -397,8 +518,7 @@ export function createEmptyAssessment(
       wafaAchievement: '',
       hafalanTarget: '',
       hafalanAchievement: '',
-      closingNote:
-        'Alhamdulillah, ananda telah berusaha dengan baik. Semoga Allah mudahkan pencapaian target berikutnya. Barakallahu fiik.',
+      closingNote: FIXED_CLOSING_NOTE,
     },
     updatedBy,
     updatedAt: new Date().toISOString(),

@@ -9,12 +9,16 @@ import {
   Search,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { calculateOverallAssessment, formatPersonName } from '../utils/formatters';
+import {
+  calculateOverallAssessment,
+  findStudentAssessment,
+  formatPersonName,
+} from '../utils/formatters';
 
 type StatusFilter = 'all' | 'tuntas' | 'bimbingan' | 'belum';
 
 export const DashboardPage: React.FC = () => {
-  const { db, currentUser } = useApp();
+  const { db, currentUser, activeSemester } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [groupFilter, setGroupFilter] = useState<string>('all');
@@ -42,7 +46,7 @@ export const DashboardPage: React.FC = () => {
 
   const rows = useMemo(() => {
     return scopedStudents.map((student) => {
-      const assessment = db.assessments[student.id];
+      const assessment = findStudentAssessment(db.assessments, student.id, activeSemester);
       const summary = calculateOverallAssessment(
         assessment,
         db.rubricItems,
@@ -58,7 +62,7 @@ export const DashboardPage: React.FC = () => {
         isTuntas,
       };
     });
-  }, [scopedStudents, db.assessments, db.rubricItems, db.predicateRules, db.settings.kkm]);
+  }, [scopedStudents, db.assessments, activeSemester, db.rubricItems, db.predicateRules, db.settings.kkm]);
 
   const kpi = useMemo(() => {
     const total = rows.length;
@@ -101,7 +105,7 @@ export const DashboardPage: React.FC = () => {
             {!isSuperadmin && currentUser?.name
               ? `Pengajar: ${formatPersonName(currentUser.name, nameMode)} · `
               : ''}
-            {db.settings.schoolName} · Semester {db.settings.semester} {db.settings.academicYear} · KKM{' '}
+            {db.settings.schoolName} · Semester {activeSemester} {db.settings.academicYear} · KKM{' '}
             <span className="font-score font-semibold">{db.settings.kkm}</span>
           </p>
         </div>
@@ -142,7 +146,7 @@ export const DashboardPage: React.FC = () => {
             {kpi.gradedCount}/{kpi.total}
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Mapel BTHQ · Semester {db.settings.semester}
+            Mapel BTHQ · Semester {activeSemester}
           </p>
         </div>
 

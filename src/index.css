@@ -242,11 +242,6 @@ button:not(:disabled):active {
 }
 
 @media print {
-  @page {
-    size: A4 portrait;
-    margin: 8mm 10mm;
-  }
-
   body,
   .prism-backdrop {
     background: #ffffff !important;

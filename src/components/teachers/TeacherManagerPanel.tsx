@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { TeacherUser } from '../../types/bthq';
 import { formatPersonName, normalizePhoneKey, sanitizePhoneDigits } from '../../utils/formatters';
 import { OnOffLabelToggle, SegmentedRadio } from '../ui/Toggles';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 
 interface TeacherManagerPanelProps {
   /** Opsional: tampilkan header judul di dalam kartu (default true) */
@@ -34,6 +35,11 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
   const [tActive, setTActive] = useState(true);
   const [tCreatedAt, setTCreatedAt] = useState('');
   const [formError, setFormError] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<
+    | { type: 'teacher'; teacher: TeacherUser }
+    | { type: 'signature' }
+    | null
+  >(null);
 
   const guruList = useMemo(
     () => db.teachers.filter((t) => t.role !== 'superadmin'),
@@ -166,7 +172,7 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
       );
       return;
     }
-    void deleteTeacher(tc.id);
+    setPendingDelete({ type: 'teacher', teacher: tc });
   };
 
   return (
@@ -470,7 +476,7 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
                     {tSignatureUrl && (
                       <button
                         type="button"
-                        onClick={() => setTSignatureUrl('')}
+                        onClick={() => setPendingDelete({ type: 'signature' })}
                         className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -522,6 +528,31 @@ export const TeacherManagerPanel: React.FC<TeacherManagerPanelProps> = ({ showHe
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.type === 'teacher'
+            ? `Hapus akun guru "${formatPersonName(pendingDelete.teacher.name, nameMode)}"?`
+            : 'Hapus gambar tanda tangan guru?'
+        }
+        message={
+          pendingDelete?.type === 'teacher'
+            ? 'Akun guru ini akan dihapus dan tidak dapat lagi masuk menggunakan nomor WhatsApp tersebut.'
+            : 'Gambar tanda tangan akan dihapus dari profil guru ini.'
+        }
+        confirmLabel="Ya, Hapus"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          if (pendingDelete.type === 'teacher') {
+            void deleteTeacher(pendingDelete.teacher.id);
+          } else {
+            setTSignatureUrl('');
+          }
+          setPendingDelete(null);
+        }}
+      />
     </section>
   );
 };

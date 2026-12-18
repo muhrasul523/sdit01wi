@@ -2,15 +2,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowUpRight,
   BookOpen,
+  CalendarHeart,
   Check,
   ChevronLeft,
   ChevronRight,
   FileText,
   FolderKanban,
+  Info,
   ListChecks,
+  Lock,
   MessageSquareText,
-  RefreshCw,
+  PenTool,
   Save,
   Search,
   Sparkles,
@@ -22,24 +26,43 @@ import { useApp } from '../context/AppContext';
 import {
   ALL_TAHFIDZ_SURAHS,
   createEmptyAssessment,
+  createEmptyGemarTilawahData,
+  createEmptyKhotData,
+  DIROSA_LEVEL_OPTIONS,
+  FIXED_CLOSING_NOTE,
+  GEMAR_MONTHS_BY_SEMESTER,
+  inferReadingMethod,
   JUZ_29_SURAHS,
   JUZ_30_SURAHS,
+  KHOT_PAGE_KEYS,
   normalizeSurahKey,
-  TILAWAH_LEVEL_OPTIONS,
+  normalizeTilawahLevel,
+  WAFA_LEVEL_OPTIONS,
 } from '../data/seedData';
-import { StudentAssessment, TahfidzSurahEntry } from '../types/bthq';
+import {
+  GemarTilawahData,
+  KhotScoreData,
+  ReadingMethod,
+  StudentAssessment,
+  TahfidzSurahEntry,
+} from '../types/bthq';
 import {
   calculateAspekSummary,
+  calculateGemarTilawahSummary,
+  calculateKhotSummary,
   calculateSurahScore,
   calculateTahfidzSummary,
   calculateTilawahSummary,
+  findStudentAssessment,
   formatPersonName,
   getPredicate,
   hasArabicChars,
+  resolveSyncedAspekScores,
 } from '../utils/formatters';
 import { NeonToggle, OnOffLabelToggle, SegmentedRadio } from '../components/ui/Toggles';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
-type GradingTab = 'tilawah' | 'tahfidz' | 'aspek' | 'catatan';
+type GradingTab = 'tilawah' | 'tahfidz' | 'khot' | 'gemar' | 'aspek' | 'catatan';
 
 const GRADING_TABS: Array<{
   id: GradingTab;
@@ -47,10 +70,36 @@ const GRADING_TABS: Array<{
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'tilawah', label: '1. Tilawah / Mengaji', shortLabel: '1. Tilawah', icon: BookOpen },
-  { id: 'tahfidz', label: '2. Tahfidz / Hafalan', shortLabel: '2. Tahfidz', icon: Sparkles },
-  { id: 'aspek', label: "3. Aspek Al-Qur'an", shortLabel: '3. Aspek', icon: ListChecks },
-  { id: 'catatan', label: '4. Catatan & Target', shortLabel: '4. Catatan', icon: MessageSquareText },
+  { id: 'tilawah', label: '1. Tilawah', shortLabel: '1. Tilawah', icon: BookOpen },
+  { id: 'tahfidz', label: '2. Tahfidz', shortLabel: '2. Tahfidz', icon: Sparkles },
+  { id: 'khot', label: '3. Nilai Khot', shortLabel: '3. Khot', icon: PenTool },
+  { id: 'gemar', label: '4. Gemar Tilawah', shortLabel: '4. Gemar', icon: CalendarHeart },
+  { id: 'aspek', label: '5. Aspek', shortLabel: '5. Aspek', icon: ListChecks },
+  { id: 'catatan', label: '6. Catatan', shortLabel: '6. Catatan', icon: MessageSquareText },
+];
+
+const GEMAR_CONVERSION_GUIDE: Array<{ score: number; range: string }> = [
+  { score: 75, range: '1–2 kali' },
+  { score: 76, range: '3–4 kali' },
+  { score: 77, range: '5–6 kali' },
+  { score: 78, range: '7–8 kali' },
+  { score: 79, range: '9–10 kali' },
+  { score: 80, range: '11–12 kali' },
+  { score: 81, range: '13–14 kali' },
+  { score: 82, range: '15–16 kali' },
+  { score: 83, range: '17–18 kali' },
+  { score: 84, range: '19–20 kali' },
+  { score: 85, range: '21–22 kali' },
+  { score: 86, range: '23–24 kali' },
+  { score: 87, range: '25–26 kali' },
+  { score: 88, range: '27–28 kali' },
+  { score: 89, range: '29–30 kali' },
+  { score: 90, range: '31–32 kali' },
+  { score: 91, range: '33–34 kali' },
+  { score: 92, range: '35–36 kali' },
+  { score: 93, range: '37–38 kali' },
+  { score: 94, range: '39 kali' },
+  { score: 95, range: '40 kali atau lebih' },
 ];
 
 function renderKeteranganText(text: string, bold = false) {
@@ -70,12 +119,22 @@ function renderKeteranganText(text: string, bold = false) {
 }
 
 export const GradingPage: React.FC = () => {
-  const { db, currentUser, saveAssessment, applyTahfidzTargets, showToast } = useApp();
+  const {
+    db,
+    currentUser,
+    activeSemester,
+    saveAssessment,
+    saveMultipleAssessments,
+    applyTahfidzTargets,
+    showToast,
+  } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const isSuperadmin = currentUser?.role === 'superadmin';
   const maxScore = db.settings.tilawahBenchmark || 95;
   const kkm = db.settings.kkm;
   const nameMode = db.settings.nameCaseMode;
+  const sasLabel = activeSemester === 'Genap' ? 'SAS 2' : 'SAS 1';
+  const gemarMonths = GEMAR_MONTHS_BY_SEMESTER[activeSemester];
 
   const scopedGroups = useMemo(() => {
     const active = db.groups.filter((g) => g.active);
@@ -85,6 +144,9 @@ export const GradingPage: React.FC = () => {
 
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<GradingTab>('tilawah');
+  const [khotViewMode, setKhotViewMode] = useState<'single' | 'group'>('single');
+  const [gemarViewMode, setGemarViewMode] = useState<'single' | 'group'>('single');
+  const [showGemarGuide, setShowGemarGuide] = useState(false);
 
   const activeStudents = useMemo(() => {
     const allowedGroupIds = new Set(scopedGroups.map((g) => g.id));
@@ -104,9 +166,14 @@ export const GradingPage: React.FC = () => {
   const selectedStudentId = selectedStudent?.id || '';
 
   const [draft, setDraft] = useState<StudentAssessment | null>(null);
+  const [batchKhot, setBatchKhot] = useState<Record<string, KhotScoreData>>({});
+  const [batchGemar, setBatchGemar] = useState<Record<string, GemarTilawahData>>({});
   const [highlightLow, setHighlightLow] = useState(true);
   const [justSaved, setJustSaved] = useState(false);
   const [scoreWarning, setScoreWarning] = useState<{ key: string; message: string } | null>(null);
+
+  // Confirm delete surah dialog
+  const [deleteSurahTarget, setDeleteSurahTarget] = useState<TahfidzSurahEntry | null>(null);
 
   // Target Surah Picker Modal State (Juz 30 & Juz 29)
   const [targetModalOpen, setTargetModalOpen] = useState(false);
@@ -137,12 +204,13 @@ export const GradingPage: React.FC = () => {
     [db.rubricItems]
   );
 
+  // Sync single student draft whenever selected student or active semester changes
   useEffect(() => {
     if (!selectedStudent) {
       setDraft(null);
       return;
     }
-    const existing = db.assessments[selectedStudent.id];
+    const existing = findStudentAssessment(db.assessments, selectedStudent.id, activeSemester);
     if (existing) {
       const mergedTilawah = tilawahRubrics.map((rub) => {
         const found = existing.tilawahScores.find((s) => s.rubricId === rub.id);
@@ -152,16 +220,45 @@ export const GradingPage: React.FC = () => {
         const found = existing.aspekScores.find((s) => s.rubricId === rub.id);
         return found || { rubricId: rub.id, score: 0, passed: false };
       });
-      const matchedLevel = TILAWAH_LEVEL_OPTIONS.find(
-        (opt) => opt.toLowerCase() === (existing.tilawahLevel || '').trim().toLowerCase()
-      );
+      const method = inferReadingMethod(existing.tilawahLevel, existing.readingMethod);
+      const level = normalizeTilawahLevel(existing.tilawahLevel, method);
+
+      const baseKhot = createEmptyKhotData();
+      if (existing.khot) {
+        for (const k of KHOT_PAGE_KEYS) {
+          const v = existing.khot.pages?.[k];
+          baseKhot.pages[k] = typeof v === 'number' && Number.isFinite(v) ? v : null;
+        }
+        baseKhot.sasScore =
+          typeof existing.khot.sasScore === 'number' && Number.isFinite(existing.khot.sasScore)
+            ? existing.khot.sasScore
+            : null;
+      }
+
+      const baseGemar = createEmptyGemarTilawahData(activeSemester);
+      if (existing.gemarTilawah) {
+        for (const m of gemarMonths) {
+          baseGemar.months[m] = Number(existing.gemarTilawah.months?.[m] ?? 0) || 0;
+        }
+        baseGemar.plus = Number(existing.gemarTilawah.plus ?? 0) || 0;
+      }
+
       setDraft({
         ...existing,
+        id: `asm-${selectedStudent.id}-${activeSemester}`,
+        semester: activeSemester,
         groupId: selectedStudent.groupId || existing.groupId,
         subject: existing.subject || 'BTHQ',
-        tilawahLevel: matchedLevel || existing.tilawahLevel || 'Wafa 4',
+        readingMethod: method,
+        tilawahLevel: level,
         tilawahScores: mergedTilawah,
+        khot: baseKhot,
+        gemarTilawah: baseGemar,
         aspekScores: mergedAspek,
+        notes: {
+          ...existing.notes,
+          closingNote: FIXED_CLOSING_NOTE,
+        },
       });
     } else {
       setDraft(
@@ -169,7 +266,7 @@ export const GradingPage: React.FC = () => {
           selectedStudent.id,
           selectedStudent.groupId,
           db.rubricItems,
-          db.settings.semester,
+          activeSemester,
           db.settings.academicYear,
           currentUser?.name || 'Pengajar BTHQ'
         )
@@ -178,14 +275,49 @@ export const GradingPage: React.FC = () => {
     setScoreWarning(null);
   }, [
     selectedStudent,
+    activeSemester,
     db.assessments,
     db.rubricItems,
-    db.settings.semester,
     db.settings.academicYear,
     currentUser?.name,
     tilawahRubrics,
     aspekRubrics,
+    gemarMonths,
   ]);
+
+  // Sync batch Khot & Gemar state for activeStudents
+  useEffect(() => {
+    const khotMap: Record<string, KhotScoreData> = {};
+    const gemarMap: Record<string, GemarTilawahData> = {};
+
+    for (const st of activeStudents) {
+      const existing = findStudentAssessment(db.assessments, st.id, activeSemester);
+      const baseKhot = createEmptyKhotData();
+      if (existing?.khot) {
+        for (const k of KHOT_PAGE_KEYS) {
+          const v = existing.khot.pages?.[k];
+          baseKhot.pages[k] = typeof v === 'number' && Number.isFinite(v) ? v : null;
+        }
+        baseKhot.sasScore =
+          typeof existing.khot.sasScore === 'number' && Number.isFinite(existing.khot.sasScore)
+            ? existing.khot.sasScore
+            : null;
+      }
+      khotMap[st.id] = baseKhot;
+
+      const baseGemar = createEmptyGemarTilawahData(activeSemester);
+      if (existing?.gemarTilawah) {
+        for (const m of gemarMonths) {
+          baseGemar.months[m] = Number(existing.gemarTilawah.months?.[m] ?? 0) || 0;
+        }
+        baseGemar.plus = Number(existing.gemarTilawah.plus ?? 0) || 0;
+      }
+      gemarMap[st.id] = baseGemar;
+    }
+
+    setBatchKhot(khotMap);
+    setBatchGemar(gemarMap);
+  }, [activeStudents, db.assessments, activeSemester, gemarMonths]);
 
   const tilawahSummary = useMemo(
     () =>
@@ -200,12 +332,33 @@ export const GradingPage: React.FC = () => {
     [draft, db.predicateRules]
   );
 
+  const khotSummary = useMemo(
+    () => (draft ? calculateKhotSummary(draft.khot, db.predicateRules) : null),
+    [draft, db.predicateRules]
+  );
+
+  const gemarSummary = useMemo(
+    () =>
+      draft
+        ? calculateGemarTilawahSummary(draft.gemarTilawah, activeSemester, db.predicateRules)
+        : null,
+    [draft, activeSemester, db.predicateRules]
+  );
+
+  const syncedAspekScores = useMemo(
+    () =>
+      draft
+        ? resolveSyncedAspekScores(draft, db.rubricItems, db.predicateRules, kkm)
+        : [],
+    [draft, db.rubricItems, db.predicateRules, kkm]
+  );
+
   const aspekSummary = useMemo(
     () =>
       draft
-        ? calculateAspekSummary(draft.aspekScores, db.rubricItems, db.predicateRules)
+        ? calculateAspekSummary(syncedAspekScores, db.rubricItems, db.predicateRules)
         : null,
-    [draft, db.rubricItems, db.predicateRules]
+    [draft, syncedAspekScores, db.rubricItems, db.predicateRules]
   );
 
   const handleSelectStudent = (id: string) => {
@@ -233,6 +386,47 @@ export const GradingPage: React.FC = () => {
     }
     if (scoreWarning?.key === fieldKey) setScoreWarning(null);
     return Math.round(parsed);
+  };
+
+  const validateNullableScoreInput = (
+    raw: string,
+    fieldKey: string
+  ): { ok: true; value: number | null } | { ok: false } => {
+    const trimmed = raw.trim();
+    if (trimmed === '') {
+      if (scoreWarning?.key === fieldKey) setScoreWarning(null);
+      return { ok: true, value: null };
+    }
+    const parsed = Number(trimmed);
+    if (Number.isNaN(parsed) || parsed < 0) {
+      const msg = 'Nilai tidak boleh kurang dari 0. Input ditolak.';
+      setScoreWarning({ key: fieldKey, message: msg });
+      showToast('error', msg);
+      return { ok: false };
+    }
+    if (parsed > maxScore) {
+      const msg = `Nilai tertinggi yang ditetapkan adalah ${maxScore}. Input ${parsed} ditolak.`;
+      setScoreWarning({ key: fieldKey, message: msg });
+      showToast('error', msg);
+      return { ok: false };
+    }
+    if (scoreWarning?.key === fieldKey) setScoreWarning(null);
+    return { ok: true, value: Math.round(parsed) };
+  };
+
+  const handleChangeReadingMethod = (method: ReadingMethod) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const validList = method === 'wafa' ? WAFA_LEVEL_OPTIONS : DIROSA_LEVEL_OPTIONS;
+      const nextLevel = validList.includes(prev.tilawahLevel)
+        ? prev.tilawahLevel
+        : validList[0];
+      return {
+        ...prev,
+        readingMethod: method,
+        tilawahLevel: nextLevel,
+      };
+    });
   };
 
   const updateTilawahScore = (rubricId: string, score: number) => {
@@ -268,14 +462,17 @@ export const GradingPage: React.FC = () => {
     });
   };
 
-  const removeSurah = (id: string) => {
+  const confirmRemoveSurah = () => {
+    if (!deleteSurahTarget) return;
+    const targetId = deleteSurahTarget.id;
     setDraft((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
-        tahfidzSurahs: prev.tahfidzSurahs.filter((s) => s.id !== id),
+        tahfidzSurahs: prev.tahfidzSurahs.filter((s) => s.id !== targetId),
       };
     });
+    setDeleteSurahTarget(null);
   };
 
   const openTargetModal = (initialScope: 'single' | 'group' = 'single') => {
@@ -287,7 +484,6 @@ export const GradingPage: React.FC = () => {
     ).map((cat) => cat.id);
 
     setSelectedSurahIds(matchedIds);
-    // Automatically open Juz 29 tab if student's existing targets are mostly in Juz 29
     const hasJ29 = matchedIds.some((id) => id.startsWith('j29-'));
     const hasJ30 = matchedIds.some((id) => id.startsWith('j30-'));
     setTargetJuz(hasJ29 && !hasJ30 ? '29' : '30');
@@ -308,7 +504,6 @@ export const GradingPage: React.FC = () => {
     const targetIds =
       targetScope === 'group' ? activeStudents.map((s) => s.id) : [selectedStudent.id];
 
-    // Also update local draft immediately so user sees surahs right away
     setDraft((prev) => {
       if (!prev) return prev;
       const nextSurahs = chosenCatalog.map((cat, idx) => {
@@ -337,6 +532,171 @@ export const GradingPage: React.FC = () => {
     void applyTahfidzTargets(targetIds, chosenCatalog);
   };
 
+  // Single-student Khot updates
+  const updateSingleKhotPage = (pageKey: string, val: number | null) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const cur = prev.khot || createEmptyKhotData();
+      const nextKhot: KhotScoreData = {
+        ...cur,
+        pages: { ...cur.pages, [pageKey]: val },
+      };
+      if (selectedStudentId) {
+        setBatchKhot((b) => ({ ...b, [selectedStudentId]: nextKhot }));
+      }
+      return { ...prev, khot: nextKhot };
+    });
+  };
+
+  const updateSingleKhotSas = (val: number | null) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const cur = prev.khot || createEmptyKhotData();
+      const nextKhot: KhotScoreData = { ...cur, sasScore: val };
+      if (selectedStudentId) {
+        setBatchKhot((b) => ({ ...b, [selectedStudentId]: nextKhot }));
+      }
+      return { ...prev, khot: nextKhot };
+    });
+  };
+
+  // Batch Khot updates
+  const updateBatchKhotPage = (studentId: string, pageKey: string, val: number | null) => {
+    setBatchKhot((prev) => {
+      const cur = prev[studentId] || createEmptyKhotData();
+      const nextKhot: KhotScoreData = {
+        ...cur,
+        pages: { ...cur.pages, [pageKey]: val },
+      };
+      if (studentId === selectedStudentId) {
+        setDraft((d) => (d ? { ...d, khot: nextKhot } : d));
+      }
+      return { ...prev, [studentId]: nextKhot };
+    });
+  };
+
+  const updateBatchKhotSas = (studentId: string, val: number | null) => {
+    setBatchKhot((prev) => {
+      const cur = prev[studentId] || createEmptyKhotData();
+      const nextKhot: KhotScoreData = { ...cur, sasScore: val };
+      if (studentId === selectedStudentId) {
+        setDraft((d) => (d ? { ...d, khot: nextKhot } : d));
+      }
+      return { ...prev, [studentId]: nextKhot };
+    });
+  };
+
+  const handleSaveBatchKhot = () => {
+    const toSave: StudentAssessment[] = activeStudents.map((st) => {
+      const base =
+        findStudentAssessment(db.assessments, st.id, activeSemester) ||
+        createEmptyAssessment(
+          st.id,
+          st.groupId,
+          db.rubricItems,
+          activeSemester,
+          db.settings.academicYear,
+          currentUser?.name || 'Pengajar BTHQ'
+        );
+      return {
+        ...base,
+        semester: activeSemester,
+        khot: batchKhot[st.id] || base.khot || createEmptyKhotData(),
+      };
+    });
+    void saveMultipleAssessments(
+      toSave,
+      `Nilai Khot berhasil disimpan untuk ${toSave.length} siswa (Semester ${activeSemester}).`
+    );
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 1600);
+  };
+
+  // Single-student Gemar Tilawah updates
+  const updateSingleGemarMonth = (monthName: string, count: number) => {
+    const safe = Math.max(0, Math.floor(count || 0));
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const cur = prev.gemarTilawah || createEmptyGemarTilawahData(activeSemester);
+      const nextGemar: GemarTilawahData = {
+        ...cur,
+        months: { ...cur.months, [monthName]: safe },
+      };
+      if (selectedStudentId) {
+        setBatchGemar((b) => ({ ...b, [selectedStudentId]: nextGemar }));
+      }
+      return { ...prev, gemarTilawah: nextGemar };
+    });
+  };
+
+  const updateSingleGemarPlus = (plusVal: number) => {
+    const safe = Math.max(0, Math.round(plusVal || 0));
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const cur = prev.gemarTilawah || createEmptyGemarTilawahData(activeSemester);
+      const nextGemar: GemarTilawahData = { ...cur, plus: safe };
+      if (selectedStudentId) {
+        setBatchGemar((b) => ({ ...b, [selectedStudentId]: nextGemar }));
+      }
+      return { ...prev, gemarTilawah: nextGemar };
+    });
+  };
+
+  // Batch Gemar Tilawah updates
+  const updateBatchGemarMonth = (studentId: string, monthName: string, count: number) => {
+    const safe = Math.max(0, Math.floor(count || 0));
+    setBatchGemar((prev) => {
+      const cur = prev[studentId] || createEmptyGemarTilawahData(activeSemester);
+      const nextGemar: GemarTilawahData = {
+        ...cur,
+        months: { ...cur.months, [monthName]: safe },
+      };
+      if (studentId === selectedStudentId) {
+        setDraft((d) => (d ? { ...d, gemarTilawah: nextGemar } : d));
+      }
+      return { ...prev, [studentId]: nextGemar };
+    });
+  };
+
+  const updateBatchGemarPlus = (studentId: string, plusVal: number) => {
+    const safe = Math.max(0, Math.round(plusVal || 0));
+    setBatchGemar((prev) => {
+      const cur = prev[studentId] || createEmptyGemarTilawahData(activeSemester);
+      const nextGemar: GemarTilawahData = { ...cur, plus: safe };
+      if (studentId === selectedStudentId) {
+        setDraft((d) => (d ? { ...d, gemarTilawah: nextGemar } : d));
+      }
+      return { ...prev, [studentId]: nextGemar };
+    });
+  };
+
+  const handleSaveBatchGemar = () => {
+    const toSave: StudentAssessment[] = activeStudents.map((st) => {
+      const base =
+        findStudentAssessment(db.assessments, st.id, activeSemester) ||
+        createEmptyAssessment(
+          st.id,
+          st.groupId,
+          db.rubricItems,
+          activeSemester,
+          db.settings.academicYear,
+          currentUser?.name || 'Pengajar BTHQ'
+        );
+      return {
+        ...base,
+        semester: activeSemester,
+        gemarTilawah:
+          batchGemar[st.id] || base.gemarTilawah || createEmptyGemarTilawahData(activeSemester),
+      };
+    });
+    void saveMultipleAssessments(
+      toSave,
+      `Nilai Gemar Tilawah berhasil disimpan untuk ${toSave.length} siswa (Semester ${activeSemester}).`
+    );
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 1600);
+  };
+
   const updateAspekScore = (
     rubricId: string,
     patch: Partial<{ score: number; passed: boolean; notApplicable: boolean; customNote: string }>
@@ -360,41 +720,32 @@ export const GradingPage: React.FC = () => {
     });
   };
 
-  const syncBacaanAndHafalanToAspek = () => {
-    if (!draft || !tilawahSummary || !tahfidzSummary) return;
-    const tilVal = Math.min(maxScore, Math.round(tilawahSummary.average));
-    const tahVal = Math.min(maxScore, Math.round(tahfidzSummary.average));
-    setDraft((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        aspekScores: prev.aspekScores.map((entry) => {
-          const rub = aspekRubrics.find((r) => r.id === entry.rubricId);
-          if (rub?.code === 'ASP_BACAAN') {
-            return { ...entry, score: tilVal, passed: tilVal >= kkm, notApplicable: false, customNote: '' };
-          }
-          if (rub?.code === 'ASP_HAFALAN') {
-            return { ...entry, score: tahVal, passed: tahVal >= kkm, notApplicable: false, customNote: '' };
-          }
-          return entry;
-        }),
-      };
-    });
-    showToast('success', "Nilai Bacaan & Hafalan Al-Qur'an diisi dari rata-rata Tilawah dan Tahfidz.");
-  };
-
   const handleSave = () => {
     if (!draft) return;
-    void saveAssessment(draft);
+    if (activeTab === 'khot' && khotViewMode === 'group') {
+      handleSaveBatchKhot();
+      return;
+    }
+    if (activeTab === 'gemar' && gemarViewMode === 'group') {
+      handleSaveBatchGemar();
+      return;
+    }
+    void saveAssessment({
+      ...draft,
+      semester: activeSemester,
+      aspekScores: syncedAspekScores,
+      notes: { ...draft.notes, closingNote: FIXED_CLOSING_NOTE },
+    });
     setJustSaved(true);
     window.setTimeout(() => setJustSaved(false), 1600);
   };
 
   const currentTabIdx = GRADING_TABS.findIndex((t) => t.id === activeTab);
-
-  const hasCustomLegacyLevel =
-    Boolean(draft?.tilawahLevel) &&
-    !TILAWAH_LEVEL_OPTIONS.includes(draft?.tilawahLevel as (typeof TILAWAH_LEVEL_OPTIONS)[number]);
+  const currentReadingMethod = inferReadingMethod(draft?.tilawahLevel, draft?.readingMethod);
+  const levelOptionsForMethod =
+    currentReadingMethod === 'wafa' ? WAFA_LEVEL_OPTIONS : DIROSA_LEVEL_OPTIONS;
+  const readingSectionTitle =
+    currentReadingMethod === 'dirosa_anak' ? 'Bacaan Dirosa Anak' : 'Bacaan Wafa';
 
   const selectedJuz30Count = selectedSurahIds.filter((id) => id.startsWith('j30-')).length;
   const selectedJuz29Count = selectedSurahIds.filter((id) => id.startsWith('j29-')).length;
@@ -443,12 +794,11 @@ export const GradingPage: React.FC = () => {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="space-y-0.5 min-w-0">
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 dark:text-sky-50">
-            Input Penilaian BTHQ
+            Input Penilaian BTHQ — Semester {activeSemester === 'Ganjil' ? '1 (Ganjil)' : '2 (Genap)'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-sky-200/80">
-            Mapel <strong>BTHQ</strong> · Nilai Maksimal{' '}
-            <span className="font-score font-semibold">{maxScore}</span> · KKM{' '}
-            <span className="font-score font-semibold">{kkm}</span> · Rata-rata langsung tanpa bobot
+            Nilai Maksimal <span className="font-score font-semibold">{maxScore}</span> · KKM{' '}
+            <span className="font-score font-semibold">{kkm}</span> · Bacaan, Hafalan, Menulis &amp; Gemar Tilawah terhubung otomatis ke Rapor
           </p>
         </div>
 
@@ -488,7 +838,7 @@ export const GradingPage: React.FC = () => {
         </div>
       )}
 
-      {/* Strictly Aligned Hierarchy Selector (Uniform height h-11) */}
+      {/* Strictly Aligned Hierarchy Selector (Level Bacaan moved into Tab 1 Tilawah) */}
       <section className="prism-glass rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
         <div className="lg:col-span-3 min-w-0">
           <label
@@ -512,7 +862,7 @@ export const GradingPage: React.FC = () => {
           </select>
         </div>
 
-        <div className="lg:col-span-4 min-w-0">
+        <div className="lg:col-span-5 min-w-0">
           <label
             htmlFor="grading-student-select"
             className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
@@ -533,59 +883,41 @@ export const GradingPage: React.FC = () => {
           </select>
         </div>
 
-        <div className="lg:col-span-2 min-w-0">
-          <label
-            htmlFor="grading-tilawah-level"
-            className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
-          >
-            3. Level Bacaan
-          </label>
-          <select
-            id="grading-tilawah-level"
-            value={draft.tilawahLevel}
-            onChange={(e) => setDraft({ ...draft, tilawahLevel: e.target.value })}
-            className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
-          >
-            {hasCustomLegacyLevel && (
-              <option value={draft.tilawahLevel}>{draft.tilawahLevel}</option>
-            )}
-            {TILAWAH_LEVEL_OPTIONS.map((lvl) => (
-              <option key={lvl} value={lvl}>
-                {lvl}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="sm:col-span-2 lg:col-span-3 min-w-0">
+        <div className="sm:col-span-2 lg:col-span-4 min-w-0">
           <p className="block text-xs font-semibold text-slate-500 dark:text-sky-300/80 mb-1.5 leading-4">
             Ringkasan Nilai Siswa
           </p>
-          <div className="prism-control grid grid-cols-3 divide-x divide-sky-200/70 dark:divide-cyan-900/60 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/70 dark:bg-slate-950/65 items-center text-center px-1">
+          <div className="prism-control grid grid-cols-4 divide-x divide-sky-200/70 dark:divide-cyan-900/60 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/70 dark:bg-slate-950/65 items-center text-center px-1">
             <div className="px-1">
               <p className="text-[10px] leading-none text-slate-500 dark:text-sky-300/70">Tilawah</p>
               <p className="font-score text-xs font-bold text-sky-700 dark:text-cyan-300 mt-0.5">
-                {Math.round(tilawahSummary?.average || 0)} ({tilawahSummary?.predicate.letter})
+                {Math.round(tilawahSummary?.average || 0)}
               </p>
             </div>
             <div className="px-1">
               <p className="text-[10px] leading-none text-slate-500 dark:text-sky-300/70">Tahfidz</p>
               <p className="font-score text-xs font-bold text-teal-700 dark:text-teal-300 mt-0.5">
-                {Math.round(tahfidzSummary?.average || 0)} ({tahfidzSummary?.predicate.letter})
+                {Math.round(tahfidzSummary?.average || 0)}
               </p>
             </div>
             <div className="px-1">
-              <p className="text-[10px] leading-none text-slate-500 dark:text-sky-300/70">Aspek</p>
+              <p className="text-[10px] leading-none text-slate-500 dark:text-sky-300/70">Khot</p>
               <p className="font-score text-xs font-bold text-slate-800 dark:text-sky-100 mt-0.5">
-                {Math.round(aspekSummary?.average || 0)} ({aspekSummary?.predicate.letter})
+                {khotSummary?.hasScore ? khotSummary.raporScore : '—'}
+              </p>
+            </div>
+            <div className="px-1">
+              <p className="text-[10px] leading-none text-slate-500 dark:text-sky-300/70">Gemar</p>
+              <p className="font-score text-xs font-bold text-slate-800 dark:text-sky-100 mt-0.5">
+                {gemarSummary?.raporScore || 0}
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 4 Compact Section Tabs */}
-      <div className="prism-glass rounded-2xl p-1.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+      {/* 6 Compact Section Tabs */}
+      <div className="prism-glass rounded-2xl p-1.5 grid grid-cols-3 sm:grid-cols-6 gap-1.5">
         {GRADING_TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -594,35 +926,80 @@ export const GradingPage: React.FC = () => {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center justify-center gap-2 h-10 rounded-xl px-3 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              className={`flex items-center justify-center gap-1.5 h-10 rounded-xl px-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
                 isActive
                   ? 'prism-cta text-white shadow-sm'
                   : 'text-slate-600 dark:text-sky-200/80 hover:bg-sky-100/70 dark:hover:bg-sky-900/40'
               }`}
             >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span className="hidden md:inline truncate">{tab.label}</span>
-              <span className="md:hidden truncate">{tab.shortLabel}</span>
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline truncate">{tab.label}</span>
+              <span className="xl:hidden truncate">{tab.shortLabel}</span>
             </button>
           );
         })}
       </div>
 
-      {/* TAB 1: TILAWAH / MENGAJI */}
+      {/* TAB 1: TILAWAH / MENGAJI (Includes Jenis Bacaan + Level Bacaan inside card) */}
       {activeTab === 'tilawah' && (
-        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
+        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-                1. Tilawah / Mengaji ({draft.tilawahLevel || 'Wafa 4'})
+                1. Tilawah / Mengaji ({draft.tilawahLevel})
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Isi nilai Fashohah, Tajwid, dan Kelancaran (maksimal {maxScore}). Huruf dan keterangan terisi otomatis.
+                Pilih jenis &amp; tingkatan bacaan, lalu isi nilai Fashohah, Tajwid, dan Kelancaran (maksimal {maxScore}).
               </p>
             </div>
             <span className="font-score text-sm font-bold text-sky-700 dark:text-cyan-300">
               Rata-rata: {Math.round(tilawahSummary?.average || 0)} ({tilawahSummary?.predicate.letter})
             </span>
+          </div>
+
+          {/* Jenis Bacaan & Tingkatan Bacaan (Dipindahkan ke dalam kotak Tilawah) */}
+          <div className="rounded-2xl border border-sky-200/80 dark:border-cyan-900/50 bg-sky-50/55 dark:bg-slate-950/45 p-3.5 sm:p-4 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-4">
+                <p className="text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                  Jenis Bacaan
+                </p>
+                <SegmentedRadio<ReadingMethod>
+                  value={currentReadingMethod}
+                  onChange={handleChangeReadingMethod}
+                  ariaLabel="Pilih jenis bacaan Wafa atau Dirosa Anak"
+                  options={[
+                    { value: 'wafa', label: 'Bacaan Wafa' },
+                    { value: 'dirosa_anak', label: 'Dirosa Anak' },
+                  ]}
+                />
+              </div>
+
+              <div className="md:col-span-8">
+                <p className="text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                  Tingkatan ({currentReadingMethod === 'wafa' ? 'Wafa' : 'Dirosa Anak'})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {levelOptionsForMethod.map((lvl) => {
+                    const selected = draft.tilawahLevel === lvl;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => setDraft({ ...draft, tilawahLevel: lvl })}
+                        className={`h-9 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                          selected
+                            ? 'prism-cta border-transparent text-white shadow-xs'
+                            : 'border-sky-200/85 dark:border-cyan-800/60 bg-white/90 dark:bg-slate-900/75 text-slate-700 dark:text-sky-100 hover:border-sky-400'
+                        }`}
+                      >
+                        {lvl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -890,7 +1267,7 @@ export const GradingPage: React.FC = () => {
                         <td className="py-3 pl-2 text-right">
                           <button
                             type="button"
-                            onClick={() => removeSurah(sur.id)}
+                            onClick={() => setDeleteSurahTarget(sur)}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
                             aria-label={`Hapus surah ${sur.surahName}`}
                           >
@@ -938,28 +1315,516 @@ export const GradingPage: React.FC = () => {
         </section>
       )}
 
-      {/* TAB 3: ASPEK PEMBELAJARAN AL-QUR'AN */}
-      {activeTab === 'aspek' && (
+      {/* TAB 3: NILAI KHOT (MENULIS) */}
+      {activeTab === 'khot' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-                3. Aspek Pembelajaran Al-Qur&apos;an
+                3. Nilai Khot / Menulis (Hal 1–22 &amp; {sasLabel})
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Nilai maksimal {maxScore}. Huruf &amp; keterangan terisi otomatis. Item yang belum diambil (seperti Wafa Gharib/Tajwid) bisa diset <strong>BLM</strong>.
+                Isi nilai tiap pasangan halaman (maks {maxScore}) &amp; nilai ujian {sasLabel}. Nilai Rapor = (Rata-rata Halaman + {sasLabel}) ÷ 2 dan otomatis masuk ke Aspek Menulis.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="w-full md:w-72 shrink-0">
+              <SegmentedRadio<'single' | 'group'>
+                value={khotViewMode}
+                onChange={setKhotViewMode}
+                ariaLabel="Mode tampilan input Nilai Khot"
+                options={[
+                  { value: 'single', label: 'Siswa Ini' },
+                  { value: 'group', label: `Tabel Kelompok (${activeStudents.length})` },
+                ]}
+              />
+            </div>
+          </div>
+
+          {khotViewMode === 'single' ? (
+            <div className="space-y-5">
+              {/* 11 Page Pairs Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+                {KHOT_PAGE_KEYS.map((pageKey) => {
+                  const rawVal = draft.khot?.pages?.[pageKey];
+                  const fieldKey = `khot-single-${pageKey}`;
+                  const isInvalid = scoreWarning?.key === fieldKey;
+                  const isLow =
+                    highlightLow && typeof rawVal === 'number' && rawVal > 0 && rawVal < kkm;
+                  return (
+                    <div
+                      key={pageKey}
+                      className="rounded-xl border border-sky-200/75 dark:border-cyan-900/50 bg-white/75 dark:bg-slate-950/55 p-3 space-y-1.5"
+                    >
+                      <label
+                        htmlFor={fieldKey}
+                        className="block text-xs font-bold text-slate-700 dark:text-sky-200"
+                      >
+                        Hal {pageKey}
+                      </label>
+                      <input
+                        id={fieldKey}
+                        type="number"
+                        min={0}
+                        max={maxScore}
+                        placeholder="—"
+                        value={rawVal === null || rawVal === undefined ? '' : rawVal}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => {
+                          const res = validateNullableScoreInput(e.target.value, fieldKey);
+                          if (res.ok) updateSingleKhotPage(pageKey, res.value);
+                        }}
+                        className={`font-score w-full h-10 rounded-lg border px-3 text-right text-sm font-bold ${
+                          isInvalid
+                            ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200'
+                            : isLow
+                              ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200'
+                              : 'border-sky-200/90 dark:border-cyan-800/60 bg-white dark:bg-slate-900 text-slate-900 dark:text-sky-50'
+                        }`}
+                      />
+                    </div>
+                  );
+                })}
+
+                {/* SAS Input Card */}
+                <div className="rounded-xl border-2 border-sky-400/75 dark:border-cyan-500/60 bg-sky-50/90 dark:bg-sky-950/50 p-3 space-y-1.5">
+                  <label
+                    htmlFor="khot-single-sas"
+                    className="block text-xs font-extrabold text-sky-800 dark:text-cyan-200"
+                  >
+                    Nilai {sasLabel} (Ujian)
+                  </label>
+                  <input
+                    id="khot-single-sas"
+                    type="number"
+                    min={0}
+                    max={maxScore}
+                    placeholder="—"
+                    value={
+                      draft.khot?.sasScore === null || draft.khot?.sasScore === undefined
+                        ? ''
+                        : draft.khot.sasScore
+                    }
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => {
+                      const res = validateNullableScoreInput(e.target.value, 'khot-single-sas');
+                      if (res.ok) updateSingleKhotSas(res.value);
+                    }}
+                    className={`font-score w-full h-10 rounded-lg border px-3 text-right text-sm font-extrabold ${
+                      scoreWarning?.key === 'khot-single-sas'
+                        ? 'border-rose-500 ring-2 ring-rose-500/30 bg-rose-50 dark:bg-rose-950/60 text-rose-700'
+                        : 'border-sky-300 dark:border-cyan-700 bg-white dark:bg-slate-900 text-sky-800 dark:text-cyan-200'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              {/* Bold Summary Footer Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-2xl border border-sky-200/80 dark:border-cyan-800/60 bg-sky-50/85 dark:bg-sky-950/40 p-4">
+                <div>
+                  <p className="text-xs font-semibold text-slate-500 dark:text-sky-300/80">
+                    Rata-rata Halaman ({khotSummary?.filledCount || 0}/11 terisi)
+                  </p>
+                  <p className="font-score text-2xl font-extrabold text-slate-900 dark:text-sky-50 mt-0.5">
+                    {khotSummary?.average !== null && khotSummary?.average !== undefined
+                      ? khotSummary.average
+                      : '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-slate-500 dark:text-sky-300/80">
+                    Nilai Ujian {sasLabel}
+                  </p>
+                  <p className="font-score text-2xl font-extrabold text-sky-700 dark:text-cyan-300 mt-0.5">
+                    {khotSummary?.sasScore !== null && khotSummary?.sasScore !== undefined
+                      ? khotSummary.sasScore
+                      : '—'}
+                  </p>
+                </div>
+                <div className="sm:text-right">
+                  <p className="text-xs font-bold text-teal-700 dark:text-teal-300">
+                    NILAI RAPOR KHOT (Menulis)
+                  </p>
+                  <div className="flex sm:justify-end items-baseline gap-2.5 mt-0.5">
+                    <span className="font-score text-2xl font-extrabold text-teal-700 dark:text-teal-300">
+                      {khotSummary?.hasScore ? khotSummary.raporScore : '—'}
+                    </span>
+                    {khotSummary?.hasScore && (
+                      <>
+                        <span className="font-score text-lg font-extrabold text-sky-700 dark:text-cyan-300">
+                          ({khotSummary.predicate.letter})
+                        </span>
+                        {renderKeteranganText(
+                          khotSummary.predicate.arabicLabel || khotSummary.predicate.label,
+                          true
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* BATCH GROUP KHOT TABLE */
+            <div className="space-y-3">
+              <div className="overflow-x-auto rounded-xl border border-sky-200/75 dark:border-cyan-900/50">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-sky-100/80 dark:bg-slate-900/90 border-b border-sky-200/80 dark:border-cyan-900/60 font-bold text-slate-700 dark:text-sky-200">
+                      <th className="py-2.5 px-2 text-center w-9 sticky left-0 bg-sky-100/95 dark:bg-slate-900 z-10">
+                        No
+                      </th>
+                      <th className="py-2.5 px-2.5 min-w-[175px] sticky left-9 bg-sky-100/95 dark:bg-slate-900 z-10 border-r border-sky-200/70 dark:border-cyan-900/60">
+                        Nama Siswa
+                      </th>
+                      {KHOT_PAGE_KEYS.map((k) => (
+                        <th key={k} className="py-2.5 px-1.5 text-center whitespace-nowrap">
+                          Hal {k}
+                        </th>
+                      ))}
+                      <th className="py-2.5 px-2 text-center bg-amber-100/75 dark:bg-amber-950/40 whitespace-nowrap">
+                        Rata-rata
+                      </th>
+                      <th className="py-2.5 px-2 text-center bg-fuchsia-100/75 dark:bg-fuchsia-950/40 whitespace-nowrap">
+                        {sasLabel}
+                      </th>
+                      <th className="py-2.5 px-2.5 text-center bg-cyan-100/85 dark:bg-cyan-950/50 whitespace-nowrap">
+                        Nilai Rapor
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60">
+                    {activeStudents.map((st, idx) => {
+                      const data = batchKhot[st.id] || createEmptyKhotData();
+                      const sum = calculateKhotSummary(data, db.predicateRules);
+                      return (
+                        <tr key={st.id} className="hover:bg-sky-50/60 dark:hover:bg-sky-950/30">
+                          <td className="py-2 px-2 text-center font-score font-bold text-slate-500 sticky left-0 bg-white/95 dark:bg-slate-950/95 z-10">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-2.5 font-semibold text-slate-900 dark:text-sky-50 sticky left-9 bg-white/95 dark:bg-slate-950/95 z-10 border-r border-sky-200/60 dark:border-cyan-900/50 whitespace-nowrap">
+                            {formatPersonName(st.name, nameMode)}
+                          </td>
+                          {KHOT_PAGE_KEYS.map((k) => {
+                            const v = data.pages[k];
+                            const fKey = `bk-${st.id}-${k}`;
+                            return (
+                              <td key={k} className="py-1.5 px-1 text-center">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={maxScore}
+                                  placeholder="—"
+                                  value={v === null || v === undefined ? '' : v}
+                                  onFocus={(e) => e.target.select()}
+                                  onChange={(e) => {
+                                    const res = validateNullableScoreInput(e.target.value, fKey);
+                                    if (res.ok) updateBatchKhotPage(st.id, k, res.value);
+                                  }}
+                                  className="font-score w-13 h-8 rounded-md border border-sky-200/80 dark:border-cyan-900/60 bg-white/90 dark:bg-slate-900 px-1.5 text-center font-semibold text-slate-900 dark:text-sky-50"
+                                />
+                              </td>
+                            );
+                          })}
+                          <td className="py-2 px-2 text-center font-score font-extrabold text-amber-700 dark:text-amber-300 bg-amber-50/60 dark:bg-amber-950/20">
+                            {sum.average !== null ? sum.average : '—'}
+                          </td>
+                          <td className="py-1.5 px-1.5 text-center bg-fuchsia-50/50 dark:bg-fuchsia-950/20">
+                            <input
+                              type="number"
+                              min={0}
+                              max={maxScore}
+                              placeholder="—"
+                              value={data.sasScore === null || data.sasScore === undefined ? '' : data.sasScore}
+                              onFocus={(e) => e.target.select()}
+                              onChange={(e) => {
+                                const res = validateNullableScoreInput(e.target.value, `bk-${st.id}-sas`);
+                                if (res.ok) updateBatchKhotSas(st.id, res.value);
+                              }}
+                              className="font-score w-14 h-8 rounded-md border border-fuchsia-300/80 dark:border-fuchsia-800/60 bg-white dark:bg-slate-900 px-1.5 text-center font-bold text-slate-900 dark:text-sky-50"
+                            />
+                          </td>
+                          <td className="py-2 px-2.5 text-center font-score text-sm font-extrabold text-sky-800 dark:text-cyan-300 bg-cyan-50/70 dark:bg-cyan-950/25">
+                            {sum.hasScore ? sum.raporScore : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleSaveBatchKhot}
+                  className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>Simpan Semua Nilai Khot ({activeStudents.length} Siswa)</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 4: GEMAR TILAWAH */}
+      {activeTab === 'gemar' && (
+        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
+                4. Gemar Tilawah — Semester {activeSemester === 'Ganjil' ? '1 (Juli–November)' : '2 (Januari–Mei)'}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Isi jumlah berapa kali tilawah per bulan (bebas tanpa batas). Jumlah, Nilai Konversi, dan Nilai Rapor (Konversi + Plus) dihitung otomatis.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={syncBacaanAndHafalanToAspek}
-                className="inline-flex items-center gap-1.5 h-9 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/80 dark:bg-slate-900 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap"
+                onClick={() => setShowGemarGuide((v) => !v)}
+                className="inline-flex items-center gap-1.5 h-10 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/85 dark:bg-slate-900/75 px-3 text-xs font-semibold text-sky-800 dark:text-cyan-200 hover:bg-sky-50 cursor-pointer whitespace-nowrap"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                <span>Isi Otomatis dari Tilawah &amp; Tahfidz</span>
+                <Info className="h-3.5 w-3.5" />
+                <span>{showGemarGuide ? 'Tutup Tabel Konversi' : 'Tabel Konversi'}</span>
               </button>
+              <div className="w-64">
+                <SegmentedRadio<'single' | 'group'>
+                  value={gemarViewMode}
+                  onChange={setGemarViewMode}
+                  ariaLabel="Mode tampilan input Gemar Tilawah"
+                  options={[
+                    { value: 'single', label: 'Siswa Ini' },
+                    { value: 'group', label: `Tabel (${activeStudents.length})` },
+                  ]}
+                />
+              </div>
             </div>
+          </div>
+
+          {showGemarGuide && (
+            <div className="rounded-xl border border-sky-200/80 dark:border-cyan-800/60 bg-sky-50/75 dark:bg-slate-950/60 p-3.5 space-y-2">
+              <p className="text-xs font-bold text-slate-800 dark:text-sky-100">
+                Acuan Otomatis Konversi Jumlah Tilawah ke Nilai:
+              </p>
+              <div className="grid grid-cols-3 sm:grid-cols-7 gap-1.5 text-[11px]">
+                {GEMAR_CONVERSION_GUIDE.map((item) => (
+                  <div
+                    key={item.score}
+                    className="rounded-lg bg-white/90 dark:bg-slate-900 border border-sky-200/60 dark:border-cyan-900/50 px-2 py-1 text-center"
+                  >
+                    <span className="font-score font-extrabold text-sky-700 dark:text-cyan-300">
+                      {item.score}
+                    </span>{' '}
+                    <span className="text-slate-500 dark:text-slate-400">({item.range})</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {gemarViewMode === 'single' ? (
+            <div className="space-y-5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                {gemarMonths.map((month) => (
+                  <div
+                    key={month}
+                    className="rounded-xl border border-sky-200/75 dark:border-cyan-900/50 bg-white/75 dark:bg-slate-950/55 p-3 space-y-1.5"
+                  >
+                    <label
+                      htmlFor={`gemar-${month}`}
+                      className="block text-xs font-bold text-slate-700 dark:text-sky-200"
+                    >
+                      {month}
+                    </label>
+                    <input
+                      id={`gemar-${month}`}
+                      type="number"
+                      min={0}
+                      value={draft.gemarTilawah?.months?.[month] ?? 0}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => updateSingleGemarMonth(month, Number(e.target.value))}
+                      className="font-score w-full h-10 rounded-lg border border-sky-200/90 dark:border-cyan-800/60 bg-white dark:bg-slate-900 px-3 text-right text-sm font-bold text-slate-900 dark:text-sky-50"
+                    />
+                    <p className="text-[10px] text-slate-400 text-right">kali tilawah</p>
+                  </div>
+                ))}
+
+                {/* Plus Bonus Field */}
+                <div className="rounded-xl border-2 border-amber-300/80 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 p-3 space-y-1.5">
+                  <label
+                    htmlFor="gemar-plus"
+                    className="block text-xs font-extrabold text-amber-800 dark:text-amber-200"
+                  >
+                    Plus (Nilai Tambah)
+                  </label>
+                  <input
+                    id="gemar-plus"
+                    type="number"
+                    min={0}
+                    value={draft.gemarTilawah?.plus ?? 0}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => updateSingleGemarPlus(Number(e.target.value))}
+                    className="font-score w-full h-10 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 text-right text-sm font-extrabold text-amber-800 dark:text-amber-200"
+                  />
+                  <p className="text-[10px] text-amber-700/80 dark:text-amber-300/80 text-right">
+                    Default: 0
+                  </p>
+                </div>
+              </div>
+
+              {/* Automatic Summary Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-2xl border border-sky-200/80 dark:border-cyan-800/60 bg-sky-50/85 dark:bg-sky-950/40 p-4">
+                <div>
+                  <p className="text-xs font-semibold text-slate-500 dark:text-sky-300/80">
+                    Jumlah Tilawah ({gemarMonths[0]}–{gemarMonths[gemarMonths.length - 1]})
+                  </p>
+                  <p className="font-score text-2xl font-extrabold text-slate-900 dark:text-sky-50 mt-0.5">
+                    {gemarSummary?.totalCount || 0}{' '}
+                    <span className="text-xs font-semibold text-slate-500">kali</span>
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-slate-500 dark:text-sky-300/80">
+                    Nilai Konversi Otomatis
+                  </p>
+                  <p className="font-score text-2xl font-extrabold text-sky-700 dark:text-cyan-300 mt-0.5">
+                    {gemarSummary?.conversion || 0}
+                  </p>
+                </div>
+                <div className="sm:text-right">
+                  <p className="text-xs font-bold text-teal-700 dark:text-teal-300">
+                    NILAI RAPOR GEMAR TILAWAH
+                  </p>
+                  <div className="flex sm:justify-end items-baseline gap-2.5 mt-0.5">
+                    <span className="font-score text-2xl font-extrabold text-teal-700 dark:text-teal-300">
+                      {gemarSummary?.raporScore || 0}
+                    </span>
+                    <span className="font-score text-lg font-extrabold text-sky-700 dark:text-cyan-300">
+                      ({gemarSummary?.predicate.letter})
+                    </span>
+                    {renderKeteranganText(
+                      gemarSummary?.predicate.arabicLabel || gemarSummary?.predicate.label || '',
+                      true
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* BATCH GROUP GEMAR TILAWAH TABLE */
+            <div className="space-y-3">
+              <div className="overflow-x-auto rounded-xl border border-sky-200/75 dark:border-cyan-900/50">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-sky-100/80 dark:bg-slate-900/90 border-b border-sky-200/80 dark:border-cyan-900/60 font-bold text-slate-700 dark:text-sky-200">
+                      <th className="py-2.5 px-2 text-center w-9 sticky left-0 bg-sky-100/95 dark:bg-slate-900 z-10">
+                        No
+                      </th>
+                      <th className="py-2.5 px-2.5 min-w-[180px] sticky left-9 bg-sky-100/95 dark:bg-slate-900 z-10 border-r border-sky-200/70 dark:border-cyan-900/60">
+                        Nama Siswa
+                      </th>
+                      {gemarMonths.map((m) => (
+                        <th key={m} className="py-2.5 px-2 text-center whitespace-nowrap">
+                          {m}
+                        </th>
+                      ))}
+                      <th className="py-2.5 px-2.5 text-center bg-fuchsia-100/70 dark:bg-fuchsia-950/35 whitespace-nowrap">
+                        Jumlah
+                      </th>
+                      <th className="py-2.5 px-2.5 text-center bg-amber-100/75 dark:bg-amber-950/35 whitespace-nowrap">
+                        Konversi
+                      </th>
+                      <th className="py-2.5 px-2 text-center bg-rose-100/70 dark:bg-rose-950/35 whitespace-nowrap">
+                        Plus
+                      </th>
+                      <th className="py-2.5 px-2.5 text-center bg-cyan-100/85 dark:bg-cyan-950/50 whitespace-nowrap">
+                        Nilai Rapor
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60">
+                    {activeStudents.map((st, idx) => {
+                      const data = batchGemar[st.id] || createEmptyGemarTilawahData(activeSemester);
+                      const sum = calculateGemarTilawahSummary(
+                        data,
+                        activeSemester,
+                        db.predicateRules
+                      );
+                      return (
+                        <tr key={st.id} className="hover:bg-sky-50/60 dark:hover:bg-sky-950/30">
+                          <td className="py-2 px-2 text-center font-score font-bold text-slate-500 sticky left-0 bg-white/95 dark:bg-slate-950/95 z-10">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-2.5 font-semibold text-slate-900 dark:text-sky-50 sticky left-9 bg-white/95 dark:bg-slate-950/95 z-10 border-r border-sky-200/60 dark:border-cyan-900/50 whitespace-nowrap">
+                            {formatPersonName(st.name, nameMode)}
+                          </td>
+                          {gemarMonths.map((m) => (
+                            <td key={m} className="py-1.5 px-1.5 text-center">
+                              <input
+                                type="number"
+                                min={0}
+                                value={data.months[m] ?? 0}
+                                onFocus={(e) => e.target.select()}
+                                onChange={(e) =>
+                                  updateBatchGemarMonth(st.id, m, Number(e.target.value))
+                                }
+                                className="font-score w-14 h-8 rounded-md border border-sky-200/80 dark:border-cyan-900/60 bg-white/90 dark:bg-slate-900 px-1.5 text-center font-semibold text-slate-900 dark:text-sky-50"
+                              />
+                            </td>
+                          ))}
+                          <td className="py-2 px-2.5 text-center font-score font-extrabold text-fuchsia-700 dark:text-fuchsia-300 bg-fuchsia-50/50 dark:bg-fuchsia-950/20">
+                            {sum.totalCount}
+                          </td>
+                          <td className="py-2 px-2.5 text-center font-score font-extrabold text-teal-700 dark:text-teal-300 bg-amber-50/50 dark:bg-amber-950/20">
+                            {sum.conversion}
+                          </td>
+                          <td className="py-1.5 px-1.5 text-center bg-rose-50/40 dark:bg-rose-950/15">
+                            <input
+                              type="number"
+                              min={0}
+                              value={data.plus ?? 0}
+                              onFocus={(e) => e.target.select()}
+                              onChange={(e) =>
+                                updateBatchGemarPlus(st.id, Number(e.target.value))
+                              }
+                              className="font-score w-14 h-8 rounded-md border border-rose-200/80 dark:border-rose-900/50 bg-white dark:bg-slate-900 px-1.5 text-center font-bold text-slate-900 dark:text-sky-50"
+                            />
+                          </td>
+                          <td className="py-2 px-2.5 text-center font-score text-sm font-extrabold text-sky-800 dark:text-cyan-300 bg-cyan-50/70 dark:bg-cyan-950/25">
+                            {sum.raporScore}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleSaveBatchGemar}
+                  className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer"
+                >
+                  <Save className="h-4 w-4" />
+                  <span>Simpan Semua Gemar Tilawah ({activeStudents.length} Siswa)</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 5: ASPEK PEMBELAJARAN AL-QUR'AN (Read-only auto-linked items 1-4) */}
+      {activeTab === 'aspek' && (
+        <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
+          <div className="border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
+            <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
+              5. Aspek Pembelajaran Al-Qur&apos;an
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Bacaan, Hafalan, Menulis (Khot), dan Gemar Tilawah terisi otomatis (tidak perlu diedit). Item <strong>Wafa Ghorib</strong> dan <strong>Wafa Tajwid</strong> dapat diaktifkan jika siswa sudah mengambil materinya.
+            </p>
           </div>
 
           <div className="overflow-x-auto">
@@ -967,7 +1832,7 @@ export const GradingPage: React.FC = () => {
               <thead>
                 <tr className="border-b border-sky-200/70 dark:border-cyan-900/50 text-xs font-semibold text-slate-500 dark:text-sky-300/80">
                   <th className="py-2.5 pr-4">Item Penilaian</th>
-                  <th className="py-2.5 px-3 w-24">Dinilai</th>
+                  <th className="py-2.5 px-3 w-36">Sumber / Status</th>
                   <th className="py-2.5 px-3 w-36 text-right">Nilai (0–{maxScore})</th>
                   <th className="py-2.5 px-3 text-center w-20">Huruf</th>
                   <th className="py-2.5 pl-4 text-center w-48">Keterangan Otomatis</th>
@@ -975,15 +1840,26 @@ export const GradingPage: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-sky-100/80 dark:divide-cyan-950/60 text-sm">
                 {aspekRubrics.map((rub) => {
-                  const entry = draft.aspekScores.find((s) => s.rubricId === rub.id) || {
+                  const entry = syncedAspekScores.find((s) => s.rubricId === rub.id) || {
                     rubricId: rub.id,
                     score: 0,
                     passed: false,
                     notApplicable: false,
                   };
+                  const autoSourceTab: GradingTab | null =
+                    rub.code === 'ASP_BACAAN'
+                      ? 'tilawah'
+                      : rub.code === 'ASP_HAFALAN'
+                        ? 'tahfidz'
+                        : rub.code === 'ASP_MENULIS'
+                          ? 'khot'
+                          : rub.code === 'ASP_GEMAR'
+                            ? 'gemar'
+                            : null;
+                  const isAutoLocked = autoSourceTab !== null;
                   const fieldKey = `asp-${rub.id}`;
                   const isInvalid = scoreWarning?.key === fieldKey;
-                  const isNA = Boolean(entry.notApplicable);
+                  const isNA = !isAutoLocked && Boolean(entry.notApplicable);
                   const pred = getPredicate(entry.score, db.predicateRules);
                   const isLow = !isNA && highlightLow && entry.score > 0 && entry.score < kkm;
                   return (
@@ -1000,23 +1876,48 @@ export const GradingPage: React.FC = () => {
                         )}
                       </td>
                       <td className="py-3 px-3">
-                        <OnOffLabelToggle
-                          checked={!isNA}
-                          onChange={(active) =>
-                            updateAspekScore(rub.id, {
-                              notApplicable: !active,
-                              customNote: !active
-                                ? rub.defaultNote || `Belum ${rub.name}`
-                                : '',
-                            })
-                          }
-                          onText="YA"
-                          offText="BLM"
-                          ariaLabel={`Status ikut penilaian ${rub.name}`}
-                        />
+                        {isAutoLocked ? (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab(autoSourceTab)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-sky-200/80 dark:border-cyan-800/50 bg-sky-50/80 dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-sky-700 dark:text-cyan-300 hover:bg-sky-100 cursor-pointer whitespace-nowrap"
+                          >
+                            <Lock className="h-3 w-3" />
+                            <span>
+                              Otomatis ·{' '}
+                              {autoSourceTab === 'tilawah'
+                                ? 'Tilawah'
+                                : autoSourceTab === 'tahfidz'
+                                  ? 'Tahfidz'
+                                  : autoSourceTab === 'khot'
+                                    ? 'Khot'
+                                    : 'Gemar'}
+                            </span>
+                            <ArrowUpRight className="h-3 w-3" />
+                          </button>
+                        ) : (
+                          <OnOffLabelToggle
+                            checked={!isNA}
+                            onChange={(active) =>
+                              updateAspekScore(rub.id, {
+                                notApplicable: !active,
+                                customNote: !active
+                                  ? rub.defaultNote || `Belum ${rub.name}`
+                                  : '',
+                              })
+                            }
+                            onText="YA"
+                            offText="BLM"
+                            ariaLabel={`Status ikut penilaian ${rub.name}`}
+                          />
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right">
-                        {isNA ? (
+                        {isAutoLocked ? (
+                          <div className="inline-flex items-center justify-end w-28 h-10 rounded-lg border border-sky-200/60 dark:border-cyan-900/50 bg-slate-100/80 dark:bg-slate-900/60 px-3 font-score text-sm font-extrabold text-slate-800 dark:text-sky-100">
+                            {entry.score}
+                          </div>
+                        ) : isNA ? (
                           <span className="text-xs text-slate-400 italic">Belum diambil</span>
                         ) : (
                           <input
@@ -1090,96 +1991,113 @@ export const GradingPage: React.FC = () => {
         </section>
       )}
 
-      {/* TAB 4: CATATAN PEMBELAJARAN AL-QUR'AN */}
+      {/* TAB 6: CATATAN PEMBELAJARAN AL-QUR'AN */}
       {activeTab === 'catatan' && (
         <section className="prism-glass rounded-2xl p-4 sm:p-6 space-y-4">
           <div className="border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
             <h2 className="text-base font-bold text-slate-900 dark:text-sky-50">
-              4. Catatan Pembelajaran Al-Qur&apos;an
+              6. Catatan Pembelajaran Al-Qur&apos;an
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Target dan capaian Bacaan Wafa, Hafalan, serta catatan penutup di bagian bawah rapor.
+              Isi Target dan Capaian untuk <strong>{readingSectionTitle}</strong> dan <strong>Hafalan</strong>. Kalimat penutup di bagian bawah rapor menggunakan template tetap.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                Bacaan Wafa — Target
-              </label>
-              <input
-                type="text"
-                value={draft.notes.wafaTarget}
-                onChange={(e) =>
-                  setDraft({ ...draft, notes: { ...draft.notes, wafaTarget: e.target.value } })
-                }
-                placeholder="Contoh: Wafa 5 (Halaman 22)"
-                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
-              />
+            {/* Kolom Bacaan Wafa / Dirosa Anak */}
+            <div className="rounded-2xl border border-sky-200/75 dark:border-cyan-900/50 bg-white/60 dark:bg-slate-950/45 p-4 space-y-3">
+              <h3 className="text-sm font-extrabold text-sky-800 dark:text-cyan-300">
+                {readingSectionTitle}
+              </h3>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                  Target
+                </label>
+                <input
+                  type="text"
+                  value={draft.notes.wafaTarget}
+                  onChange={(e) =>
+                    setDraft({ ...draft, notes: { ...draft.notes, wafaTarget: e.target.value } })
+                  }
+                  placeholder={
+                    currentReadingMethod === 'dirosa_anak'
+                      ? 'Contoh: Dirosa Anak 3 (Halaman 20)'
+                      : 'Contoh: Wafa 5 (Halaman 22)'
+                  }
+                  className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-sky-50"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                  Capaian
+                </label>
+                <textarea
+                  rows={3}
+                  value={draft.notes.wafaAchievement}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      notes: { ...draft.notes, wafaAchievement: e.target.value },
+                    })
+                  }
+                  placeholder={
+                    currentReadingMethod === 'dirosa_anak'
+                      ? 'Contoh: Alhamdulillah ananda telah menyelesaikan Dirosa Anak 2 hal 36'
+                      : 'Contoh: Belum Tercapai, Ananda berada di Wafa 4 hal 44'
+                  }
+                  className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                Bacaan Wafa — Capaian
-              </label>
-              <input
-                type="text"
-                value={draft.notes.wafaAchievement}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    notes: { ...draft.notes, wafaAchievement: e.target.value },
-                  })
-                }
-                placeholder="Contoh: Belum Tercapai, Ananda berada di Wafa 4 hal 44"
-                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                Hafalan — Target
-              </label>
-              <input
-                type="text"
-                value={draft.notes.hafalanTarget}
-                onChange={(e) =>
-                  setDraft({ ...draft, notes: { ...draft.notes, hafalanTarget: e.target.value } })
-                }
-                placeholder="Contoh: Qs. Al-Mursalat dan Qs. Al-Insan ayat 1-16"
-                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-                Hafalan — Capaian
-              </label>
-              <input
-                type="text"
-                value={draft.notes.hafalanAchievement}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    notes: { ...draft.notes, hafalanAchievement: e.target.value },
-                  })
-                }
-                placeholder="Contoh: Qodarullah belum mencapai target, ananda telah menyelesaikan Surah Al-Mursalat..."
-                className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 text-sm text-slate-900 dark:text-sky-50"
-              />
+
+            {/* Kolom Hafalan */}
+            <div className="rounded-2xl border border-sky-200/75 dark:border-cyan-900/50 bg-white/60 dark:bg-slate-950/45 p-4 space-y-3">
+              <h3 className="text-sm font-extrabold text-teal-700 dark:text-teal-300">
+                Hafalan
+              </h3>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                  Target
+                </label>
+                <input
+                  type="text"
+                  value={draft.notes.hafalanTarget}
+                  onChange={(e) =>
+                    setDraft({ ...draft, notes: { ...draft.notes, hafalanTarget: e.target.value } })
+                  }
+                  placeholder="Contoh: Qs. Al-Mursalat dan Qs. Al-Insan ayat 1-16"
+                  className="prism-control w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-sky-50"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
+                  Capaian
+                </label>
+                <textarea
+                  rows={3}
+                  value={draft.notes.hafalanAchievement}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      notes: { ...draft.notes, hafalanAchievement: e.target.value },
+                    })
+                  }
+                  placeholder="Contoh: Qodarullah belum mencapai target, ananda telah menyelesaikan Surah Al-Mursalat dan Al Insan ayat 1-16"
+                  className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/95 dark:bg-slate-900 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
+                />
+              </div>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5">
-              Catatan Penutup Pengajar
-            </label>
-            <textarea
-              rows={3}
-              value={draft.notes.closingNote}
-              onChange={(e) =>
-                setDraft({ ...draft, notes: { ...draft.notes, closingNote: e.target.value } })
-              }
-              placeholder="Alhamdulillah, ananda telah berusaha dengan baik. Semoga Allah mudahkan pencapaian target berikutnya. Barakallahu fiik."
-              className="w-full rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3.5 py-2.5 text-sm text-slate-900 dark:text-sky-50"
-            />
+          {/* Fixed Closing Template (Read-Only) */}
+          <div className="rounded-xl border border-sky-200/80 dark:border-cyan-900/50 bg-sky-50/70 dark:bg-slate-900/70 px-4 py-3 space-y-1">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 dark:text-sky-300/80">
+              <Lock className="h-3 w-3" />
+              <span>Template Tetap Bagian Bawah Rapor</span>
+            </div>
+            <p className="text-xs sm:text-sm italic text-slate-800 dark:text-sky-100 text-center py-1">
+              {FIXED_CLOSING_NOTE}
+            </p>
           </div>
         </section>
       )}
@@ -1221,7 +2139,6 @@ export const GradingPage: React.FC = () => {
       {targetModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4">
           <div className="prism-glass w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl overflow-hidden shadow-2xl">
-            {/* Modal Header */}
             <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-sky-200/70 dark:border-cyan-900/50">
               <div>
                 <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-sky-50">
@@ -1241,7 +2158,6 @@ export const GradingPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Scope + Juz Switcher + Search */}
             <div className="px-5 pt-4 pb-3 space-y-3 border-b border-sky-200/60 dark:border-cyan-900/40">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1287,7 +2203,6 @@ export const GradingPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Surah Checkbox Grid */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-5">
               {visibleCatalogSurahs.length === 0 ? (
                 <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
@@ -1342,11 +2257,14 @@ export const GradingPage: React.FC = () => {
               )}
             </div>
 
-            {/* Modal Footer */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-sky-200/70 dark:border-cyan-900/50 bg-white/60 dark:bg-slate-950/60">
               <div className="flex items-center gap-3 text-xs">
                 <span className="font-semibold text-slate-700 dark:text-sky-100">
-                  Terpilih: <strong className="font-score text-sky-700 dark:text-cyan-300">{selectedSurahIds.length}</strong> surah
+                  Terpilih:{' '}
+                  <strong className="font-score text-sky-700 dark:text-cyan-300">
+                    {selectedSurahIds.length}
+                  </strong>{' '}
+                  surah
                 </span>
                 {selectedSurahIds.length > 0 && (
                   <button
@@ -1373,15 +2291,23 @@ export const GradingPage: React.FC = () => {
                   className="prism-cta inline-flex items-center gap-1.5 h-10 rounded-xl px-5 text-xs font-bold text-white cursor-pointer whitespace-nowrap"
                 >
                   <Check className="h-4 w-4" />
-                  <span>
-                    Terapkan ({selectedSurahIds.length} Surah)
-                  </span>
+                  <span>Terapkan ({selectedSurahIds.length} Surah)</span>
                 </button>
               </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* CONFIRM DELETE SURAH DIALOG */}
+      <ConfirmDialog
+        open={Boolean(deleteSurahTarget)}
+        title="Hapus Surah Hafalan?"
+        message={`Surah "${deleteSurahTarget?.surahName || ''}" beserta nilainya untuk siswa ini akan dihapus dari daftar target hafalan. Lanjutkan?`}
+        confirmLabel="Ya, Hapus Surah"
+        onConfirm={confirmRemoveSurah}
+        onCancel={() => setDeleteSurahTarget(null)}
+      />
     </div>
   );
 };

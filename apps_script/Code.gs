@@ -3,15 +3,18 @@
  * BTHQ SMART GRADE — GOOGLE APPS SCRIPT (Code.gs)
  * ============================================================================
  * Struktur Minimalis Hanya 3 Sheet:
- *   1. PENGATURAN   -> Identitas sekolah, folder Drive, rubrik nilai, predikat, log arsip
+ *   1. PENGATURAN   -> Identitas sekolah, layout rapor, folder Drive, rubrik, predikat
  *   2. DATA_SEKOLAH -> Guru, Kelas/Kelompok, dan Siswa (digabung rapi dalam 1 sheet)
- *   3. NILAI_BTHQ   -> Rekap & detail nilai BTHQ per siswa (siap baca & olah)
+ *   3. NILAI_BTHQ   -> Rekap & detail nilai BTHQ per siswa & per semester (Ganjil/Genap)
  *
- * Fitur Keamanan & Integritas:
+ * Fitur Keamanan, Integritas & Auto-Backup:
  * - Pemetaan kolom DINAMIS berdasarkan nama header (bukan nomor kolom statis).
  * - Seluruh operasi tulis dilindungi LockService.getScriptLock().
  * - Nomor WA, NIS, dan ID disimpan sebagai teks agar angka 0 di depan tidak hilang.
  * - Mendukung POST text/plain;charset=utf-8 (bebas kendala CORS).
+ * - Auto-Backup Spreadsheet ke Google Drive secara otomatis tepat 1 jam setelah
+ *   perubahan/edit terakhir (debounced), format nama: "BACK UP - yyyy MM dd HH.mm",
+ *   maksimal 100 file backup tersimpan (file terlama otomatis dibersihkan).
  * ============================================================================
  */
 
@@ -19,8 +22,22 @@ var CONFIG = {
   // Kosongkan jika script dibuat dari Ekstensi > Apps Script di dalam Google Sheet.
   // Isi dengan ID Spreadsheet jika dibuat sebagai Standalone Script.
   SPREADSHEET_ID: '',
-  // Opsional: ID atau URL Folder induk Google Drive untuk arsip rapor.
-  DEFAULT_ROOT_DRIVE_FOLDER_ID: ''
+  // Opsional: ID atau URL Folder induk Google Drive untuk arsip rapor PDF.
+  DEFAULT_ROOT_DRIVE_FOLDER_ID: '',
+  // Folder Google Drive tujuan Auto-Backup Spreadsheet.
+  DEFAULT_BACKUP_FOLDER_ID: '13QF694Gt62UZhUKMt5dVn7AFM-w20GkD',
+  // Batas maksimal jumlah file backup di dalam folder Drive.
+  DEFAULT_BACKUP_MAX_FILES: 100,
+  // Jeda 1 jam (3.600.000 ms) setelah perubahan terakhir sebelum backup dijalankan.
+  BACKUP_DEBOUNCE_MS: 60 * 60 * 1000,
+  // Zona waktu format nama file backup (WITA / Makassar).
+  BACKUP_TIMEZONE: 'Asia/Makassar'
+};
+
+var BACKUP_PROPS = {
+  LAST_EDIT_TS: 'BTHQ_LAST_EDIT_TS',
+  PENDING: 'BTHQ_BACKUP_PENDING',
+  LAST_BACKUP_AT: 'BTHQ_LAST_BACKUP_AT'
 };
 
 var SHEETS = {
@@ -79,7 +96,7 @@ var SHEETS = {
 function doGet() {
   return jsonResponse_({
     ok: true,
-    service: 'BTHQ Smart Grade (3-Sheet Compact Edition)',
+    service: 'BTHQ Smart Grade (3-Sheet Compact + Auto-Backup Edition)',
     timestamp: new Date().toISOString()
   });
 }
@@ -125,6 +142,8 @@ function doPost(e) {
         return jsonResponse_(handleArchiveReportPdf_(payload));
       case 'syncAllData':
         return jsonResponse_(handleSyncAllData_(payload));
+      case 'runManualBackup':
+        return jsonResponse_(handleRunManualBackup_(payload));
       default:
         return jsonResponse_({ ok: false, message: 'Perintah tidak dikenali.' });
     }
@@ -137,13 +156,98 @@ function doPost(e) {
 }
 
 /**
- * Jalankan fungsi ini 1 kali dari editor Apps Script untuk membuat 3 sheet awal
- * (PENGATURAN, DATA_SEKOLAH, NILAI_BTHQ). Aman dijalankan ulang — tidak menghapus data yang sudah ada.
+ * Jalankan fungsi ini 1 kali dari editor Apps Script untuk:
+ * 1. Membuat 3 sheet utama (PENGATURAN, DATA_SEKOLAH, NILAI_BTHQ)
+ * 2. Mengaktifkan izin Google Drive & Trigger Auto-Backup 1 jam
+ * Aman dijalankan ulang — tidak menghapus data yang sudah ada.
  */
 function setupDatabase() {
   var result = handleInitDatabase_();
+  try {
+    setupAutoBackupTrigger();
+  } catch (err) {
+    Logger.log('Info trigger backup: ' + String(err));
+  }
   Logger.log(JSON.stringify(result));
   return result;
+}
+
+/**
+ * Mengaktifkan pemicu (trigger) edit manual Spreadsheet agar pengeditan langsung di Sheet
+ * juga memicu Auto-Backup 1 jam setelah edit terakhir.
+ */
+function setupAutoBackupTrigger() {
+  var ss = getSpreadsheet_();
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'onSpreadsheetEditTrigger') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger('onSpreadsheetEditTrigger')
+    .forSpreadsheet(ss)
+    .onEdit()
+    .create();
+
+  // Sekaligus uji akses folder backup agar izin Drive terkonfirmasi
+  var folderId = resolveBackupConfig_(ss).folderId;
+  if (folderId) {
+    DriveApp.getFolderById(folderId).getName();
+  }
+  Logger.log('Auto-backup trigger aktif untuk folder: ' + folderId);
+  return { ok: true, message: 'Trigger Auto-Backup berhasil diaktifkan.' };
+}
+
+/**
+ * Fungsi bantu untuk tes backup langsung dari editor Apps Script.
+ */
+function testBackupNow() {
+  var res = createSpreadsheetBackup_('', 0);
+  Logger.log(JSON.stringify(res));
+  return res;
+}
+
+/**
+ * Dipanggil otomatis saat ada pengeditan langsung di Google Sheet.
+ */
+function onSpreadsheetEditTrigger() {
+  scheduleDebouncedBackup_();
+}
+
+/**
+ * Dipanggil otomatis oleh Time-Based Trigger tepat 1 jam setelah perubahan terakhir.
+ */
+function runScheduledBackup() {
+  var props = PropertiesService.getScriptProperties();
+  var pending = props.getProperty(BACKUP_PROPS.PENDING);
+  var lastEditRaw = props.getProperty(BACKUP_PROPS.LAST_EDIT_TS);
+  var lastEditTs = Number(lastEditRaw || '0');
+
+  // Bersihkan trigger jadwal yang sudah berjalan
+  clearScheduledBackupTriggers_();
+
+  if (pending !== 'true') {
+    return;
+  }
+
+  var now = Date.now();
+  var elapsed = now - lastEditTs;
+  var minWait = CONFIG.BACKUP_DEBOUNCE_MS - 60000; // toleransi 1 menit
+
+  if (lastEditTs > 0 && elapsed < minWait) {
+    var remainingMs = Math.max(60000, CONFIG.BACKUP_DEBOUNCE_MS - elapsed);
+    ScriptApp.newTrigger('runScheduledBackup')
+      .timeBased()
+      .after(remainingMs)
+      .create();
+    return;
+  }
+
+  var res = createSpreadsheetBackup_('', 0);
+  if (res && res.ok) {
+    props.setProperty(BACKUP_PROPS.PENDING, 'false');
+    props.setProperty(BACKUP_PROPS.LAST_BACKUP_AT, new Date().toISOString());
+  }
 }
 
 /* ============================================================================
@@ -245,12 +349,14 @@ function handleSaveTeacher_(payload) {
       aktif: Boolean(teacher.active),
       extraJson: JSON.stringify({
         createdAt: teacher.createdAt || new Date().toISOString(),
-        signatureUrl: String(teacher.signatureUrl || '')
+        signatureUrl: String(teacher.signatureUrl || ''),
+        reportDate: String(teacher.reportDate || '')
       }),
       diperbarui: new Date().toISOString()
     };
 
     upsertRowByCompositeKey_(sheet, ['jenis', 'id'], rowObj);
+    scheduleDebouncedBackup_();
     return { ok: true, message: 'Data guru berhasil disimpan.', data: teacher };
   });
 }
@@ -281,6 +387,7 @@ function handleSaveGroup_(payload) {
     };
 
     upsertRowByCompositeKey_(sheet, ['jenis', 'id'], rowObj);
+    scheduleDebouncedBackup_();
     return { ok: true, message: 'Data kelas/kelompok berhasil disimpan.', data: group };
   });
 }
@@ -314,6 +421,7 @@ function handleSaveStudent_(payload) {
     };
 
     upsertRowByCompositeKey_(sheet, ['jenis', 'id'], rowObj);
+    scheduleDebouncedBackup_();
     return { ok: true, message: 'Data siswa berhasil disimpan.', data: student };
   });
 }
@@ -337,6 +445,7 @@ function handleDeleteEntity_(jenis, targetId, label) {
       }
     }
 
+    scheduleDebouncedBackup_();
     return { ok: true, message: 'Data ' + label + ' berhasil dihapus.' };
   });
 }
@@ -349,10 +458,13 @@ function handleSaveAssessment_(payload) {
       return { ok: false, message: 'Data nilai siswa tidak lengkap.' };
     }
 
+    var sem = normalizeSemester_(asm.semester);
+    asm.semester = sem;
+
     var ss = getSpreadsheet_();
     var sheet = ensureSheet_(ss, SHEETS.NILAI_BTHQ);
     var record = {
-      id: String(asm.id || 'asm-' + asm.studentId),
+      id: String(asm.id || 'asm-' + asm.studentId + '-' + sem),
       studentId: String(asm.studentId),
       nis: String(meta.nis || ''),
       namaSiswa: String(meta.studentName || ''),
@@ -360,7 +472,7 @@ function handleSaveAssessment_(payload) {
       namaKelompok: String(meta.groupName || ''),
       teacherId: String(meta.teacherId || ''),
       mapel: String(asm.subject || 'BTHQ'),
-      semester: String(asm.semester || ''),
+      semester: sem,
       tahunAjaran: String(asm.academicYear || ''),
       jenjangTilawah: String(asm.tilawahLevel || ''),
       rataTilawah: Number(meta.tilawahAvg || 0),
@@ -374,7 +486,8 @@ function handleSaveAssessment_(payload) {
       linkArsipPdf: String(asm.driveArchiveUrl || '')
     };
 
-    upsertRowByCompositeKey_(sheet, ['studentId'], record);
+    upsertRowByCompositeKey_(sheet, ['studentId', 'semester'], record);
+    scheduleDebouncedBackup_();
     return { ok: true, message: 'Nilai BTHQ berhasil disimpan.', data: asm };
   });
 }
@@ -396,6 +509,7 @@ function handleSaveRubric_(payload) {
       diperbarui: now
     });
 
+    scheduleDebouncedBackup_();
     return { ok: true, message: 'Aturan rubrik & predikat berhasil disimpan.' };
   });
 }
@@ -419,6 +533,7 @@ function handleSaveSettings_(payload) {
       diperbarui: new Date().toISOString()
     });
 
+    scheduleDebouncedBackup_();
     return { ok: true, message: 'Pengaturan sekolah berhasil disimpan.', data: settings };
   });
 }
@@ -465,7 +580,6 @@ function handleSyncDriveFolders_(payload) {
       });
     }
 
-    // Simpan ke dalam SCHOOL_SETTINGS di sheet PENGATURAN
     var existingMap = readConfigMap_(sheet);
     var currentSettings = existingMap['SCHOOL_SETTINGS'] || {};
     currentSettings.rootDriveFolderId = rootId || parentFolder.getId();
@@ -477,6 +591,7 @@ function handleSyncDriveFolders_(payload) {
       diperbarui: new Date().toISOString()
     });
 
+    scheduleDebouncedBackup_();
     return {
       ok: true,
       message: 'Folder Google Drive berhasil dibuat & disimpan (' + synced.length + ' folder).',
@@ -535,10 +650,11 @@ function handleArchiveReportPdf_(payload) {
     var pdfBlob = htmlBlob.getAs('application/pdf').setName(safeFileName);
     var createdFile = targetFolder.createFile(pdfBlob);
 
-    // Perbarui kolom linkArsipPdf pada baris nilai siswa terkait
     if (payload.studentId) {
-      upsertRowByCompositeKey_(nilaiSheet, ['studentId'], {
+      var sem = normalizeSemester_(payload.semester);
+      upsertRowByCompositeKey_(nilaiSheet, ['studentId', 'semester'], {
         studentId: String(payload.studentId),
+        semester: sem,
         linkArsipPdf: createdFile.getUrl(),
         diperbarui: new Date().toISOString()
       });
@@ -549,6 +665,14 @@ function handleArchiveReportPdf_(payload) {
       message: 'Salinan PDF Rapor berhasil disimpan.',
       data: { fileId: createdFile.getId(), fileUrl: createdFile.getUrl() }
     };
+  });
+}
+
+function handleRunManualBackup_(payload) {
+  return withLock_(function () {
+    var folderId = extractDriveFolderId_(payload.backupFolderId || '');
+    var maxFiles = Number(payload.maxFiles || 0);
+    return createSpreadsheetBackup_(folderId, maxFiles);
   });
 }
 
@@ -613,7 +737,8 @@ function handleSyncAllData_(payload) {
         aktif: Boolean(tc.active),
         extraJson: JSON.stringify({
           createdAt: tc.createdAt || now,
-          signatureUrl: String(tc.signatureUrl || '')
+          signatureUrl: String(tc.signatureUrl || ''),
+          reportDate: String(tc.reportDate || '')
         }),
         diperbarui: now
       });
@@ -670,8 +795,10 @@ function handleSyncAllData_(payload) {
       if (!entry || !entry.assessment || !entry.assessment.studentId) continue;
       var asm = entry.assessment;
       var meta = entry.summaryMeta || {};
-      upsertRowByCompositeKey_(nilaiSheet, ['studentId'], {
-        id: String(asm.id || 'asm-' + asm.studentId),
+      var sem = normalizeSemester_(asm.semester);
+      asm.semester = sem;
+      upsertRowByCompositeKey_(nilaiSheet, ['studentId', 'semester'], {
+        id: String(asm.id || 'asm-' + asm.studentId + '-' + sem),
         studentId: String(asm.studentId),
         nis: String(meta.nis || ''),
         namaSiswa: String(meta.studentName || ''),
@@ -679,7 +806,7 @@ function handleSyncAllData_(payload) {
         namaKelompok: String(meta.groupName || ''),
         teacherId: String(meta.teacherId || ''),
         mapel: String(asm.subject || 'BTHQ'),
-        semester: String(asm.semester || ''),
+        semester: sem,
         tahunAjaran: String(asm.academicYear || ''),
         jenjangTilawah: String(asm.tilawahLevel || ''),
         rataTilawah: Number(meta.tilawahAvg || 0),
@@ -694,6 +821,7 @@ function handleSyncAllData_(payload) {
       });
     }
 
+    scheduleDebouncedBackup_();
     return {
       ok: true,
       message:
@@ -709,6 +837,146 @@ function handleSyncAllData_(payload) {
       data: readFullDatabase_(ss)
     };
   });
+}
+
+/* ============================================================================
+ * AUTO-BACKUP SPREADSHEET DEBOUNCED (1 JAM SETELAH EDIT TERAKHIR, MAKS 100 FILE)
+ * ========================================================================== */
+
+function scheduleDebouncedBackup_() {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    props.setProperty(BACKUP_PROPS.LAST_EDIT_TS, String(Date.now()));
+    props.setProperty(BACKUP_PROPS.PENDING, 'true');
+
+    // Hapus jadwal backup lama lalu buat jadwal baru tepat 1 jam dari sekarang
+    clearScheduledBackupTriggers_();
+    ScriptApp.newTrigger('runScheduledBackup')
+      .timeBased()
+      .after(CONFIG.BACKUP_DEBOUNCE_MS)
+      .create();
+  } catch (err) {
+    // Jangan gagalkan penyimpanan utama jika izin trigger belum diotorisasi
+    Logger.log('scheduleDebouncedBackup_ info: ' + String(err));
+  }
+}
+
+function clearScheduledBackupTriggers_() {
+  var triggers = ScriptApp.getProjectTriggers();
+  for (var i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'runScheduledBackup') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+}
+
+function resolveBackupConfig_(ss) {
+  var folderId = extractDriveFolderId_(CONFIG.DEFAULT_BACKUP_FOLDER_ID);
+  var maxFiles = CONFIG.DEFAULT_BACKUP_MAX_FILES || 100;
+
+  try {
+    var cfgSheet = ss.getSheetByName(SHEETS.PENGATURAN.name);
+    if (cfgSheet) {
+      var cfgMap = readConfigMap_(cfgSheet);
+      var settings = cfgMap['SCHOOL_SETTINGS'] || {};
+      if (settings.backupFolderId) {
+        var customId = extractDriveFolderId_(settings.backupFolderId);
+        if (customId) folderId = customId;
+      }
+      if (settings.backupMaxFiles && Number(settings.backupMaxFiles) >= 10) {
+        maxFiles = Math.min(200, Math.round(Number(settings.backupMaxFiles)));
+      }
+    }
+  } catch (e) {
+    // Gunakan nilai default CONFIG
+  }
+
+  return { folderId: folderId, maxFiles: maxFiles };
+}
+
+function createSpreadsheetBackup_(overrideFolderId, overrideMaxFiles) {
+  try {
+    var ss = getSpreadsheet_();
+    var cfg = resolveBackupConfig_(ss);
+    var folderId = extractDriveFolderId_(overrideFolderId || cfg.folderId);
+    var maxFiles = overrideMaxFiles && overrideMaxFiles >= 10 ? overrideMaxFiles : cfg.maxFiles;
+
+    if (!folderId) {
+      return { ok: false, message: 'ID folder Google Drive untuk backup belum diatur.' };
+    }
+
+    var targetFolder = DriveApp.getFolderById(folderId);
+    var tz = CONFIG.BACKUP_TIMEZONE || 'Asia/Makassar';
+    var stamp = Utilities.formatDate(new Date(), tz, 'yyyy MM dd HH.mm');
+    var fileName = 'BACK UP - ' + stamp;
+
+    // Pastikan seluruh perubahan sheet sudah ditulis ke disk sebelum disalin
+    SpreadsheetApp.flush();
+
+    var sourceFile = DriveApp.getFileById(ss.getId());
+    var copiedFile = sourceFile.makeCopy(fileName, targetFolder);
+
+    // Batasi maksimal 100 file backup di folder Drive (buang file terlama ke Trash)
+    var prunedCount = pruneOldBackups_(targetFolder, maxFiles);
+
+    return {
+      ok: true,
+      message:
+        'Backup berhasil dibuat: ' +
+        fileName +
+        (prunedCount > 0 ? ' (' + prunedCount + ' backup lama dibersihkan).' : '.'),
+      data: {
+        fileId: copiedFile.getId(),
+        fileName: copiedFile.getName(),
+        fileUrl: copiedFile.getUrl(),
+        prunedCount: prunedCount
+      }
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: 'Gagal membuat backup Drive: ' + (err && err.message ? err.message : String(err))
+    };
+  }
+}
+
+function pruneOldBackups_(folder, maxFiles) {
+  var limit = Math.max(10, Number(maxFiles || 100));
+  var iter = folder.getFiles();
+  var backupFiles = [];
+
+  while (iter.hasNext()) {
+    var f = iter.next();
+    if (f.isTrashed()) continue;
+    var name = String(f.getName() || '');
+    if (name.indexOf('BACK UP -') === 0) {
+      backupFiles.push({
+        file: f,
+        createdAt: f.getDateCreated().getTime()
+      });
+    }
+  }
+
+  if (backupFiles.length <= limit) {
+    return 0;
+  }
+
+  // Urutkan dari paling lama ke paling baru
+  backupFiles.sort(function (a, b) {
+    return a.createdAt - b.createdAt;
+  });
+
+  var excess = backupFiles.length - limit;
+  var trashed = 0;
+  for (var i = 0; i < excess; i++) {
+    try {
+      backupFiles[i].file.setTrashed(true);
+      trashed++;
+    } catch (e) {
+      Logger.log('Gagal menghapus backup lama: ' + String(e));
+    }
+  }
+  return trashed;
 }
 
 /* ============================================================================
@@ -734,6 +1002,12 @@ function withLock_(fn) {
   }
 }
 
+function normalizeSemester_(val) {
+  var s = String(val || '').trim().toLowerCase();
+  if (s === 'genap' || s === '2' || s === 'semester 2') return 'Genap';
+  return 'Ganjil';
+}
+
 function ensureSheet_(ss, def) {
   var sheet = ss.getSheetByName(def.name);
   if (!sheet) {
@@ -754,7 +1028,10 @@ function ensureSheet_(ss, def) {
       if (!map[def.headers[j]]) missing.push(def.headers[j]);
     }
     if (missing.length > 0) {
-      sheet.getRange(1, currentHeaders.length + 1, 1, missing.length).setValues([missing]).setFontWeight('bold');
+      sheet
+        .getRange(1, currentHeaders.length + 1, 1, missing.length)
+        .setValues([missing])
+        .setFontWeight('bold');
     }
   }
   return sheet;
@@ -920,8 +1197,10 @@ function readFullDatabase_(ss) {
       if (!sid) continue;
       var parsed = safeJsonParse_(nr.detailJson, null);
       if (parsed) {
+        var sem = normalizeSemester_(nr.semester || parsed.semester);
+        parsed.semester = sem;
         if (nr.linkArsipPdf) parsed.driveArchiveUrl = String(nr.linkArsipPdf);
-        asmMap[sid] = parsed;
+        asmMap[sid + '__' + sem] = parsed;
       }
     }
     out.assessments = asmMap;
@@ -941,6 +1220,7 @@ function rowToTeacher_(r) {
     halaqah: String(r.kelas || ''),
     active: toBool_(r.aktif),
     signatureUrl: String(extra.signatureUrl || ''),
+    reportDate: String(extra.reportDate || ''),
     createdAt: String(extra.createdAt || '')
   };
 }

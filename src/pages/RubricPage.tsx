@@ -15,6 +15,7 @@ import { DEFAULT_PREDICATE_RULES } from '../data/seedData';
 import { AssessmentCategory, PredicateRule, RubricItem } from '../types/bthq';
 import { clampScore, hasArabicChars } from '../utils/formatters';
 import { OnOffLabelToggle } from '../components/ui/Toggles';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 
 type RubricMainTab = 'items' | 'predicates';
 
@@ -33,6 +34,11 @@ export const RubricPage: React.FC = () => {
   const [kkmDraft, setKkmDraft] = useState<number>(() => db.settings.kkm || 75);
   const [activeCat, setActiveCat] = useState<AssessmentCategory>('aspek');
   const [justSaved, setJustSaved] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<
+    | { type: 'item'; id: string; label: string }
+    | { type: 'rule'; id: string; label: string }
+    | null
+  >(null);
 
   const filteredItems = items
     .filter((r) => r.category === activeCat)
@@ -278,7 +284,9 @@ export const RubricPage: React.FC = () => {
                     <td className="py-3 pl-2 text-right">
                       <button
                         type="button"
-                        onClick={() => removeItem(item.id)}
+                        onClick={() =>
+                          setPendingDelete({ type: 'item', id: item.id, label: item.name })
+                        }
                         className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
                         aria-label={`Hapus ${item.name}`}
                       >
@@ -438,7 +446,13 @@ export const RubricPage: React.FC = () => {
                       <td className="py-3 pl-2 text-right">
                         <button
                           type="button"
-                          onClick={() => removeRule(rule.id)}
+                          onClick={() =>
+                            setPendingDelete({
+                              type: 'rule',
+                              id: rule.id,
+                              label: `Predikat ${rule.letter} (${rule.minScore}–${rule.maxScore})`,
+                            })
+                          }
                           disabled={rules.length <= 2}
                           className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 disabled:opacity-30 cursor-pointer"
                           aria-label={`Hapus predikat ${rule.letter}`}
@@ -454,6 +468,27 @@ export const RubricPage: React.FC = () => {
           </div>
         </section>
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.type === 'item'
+            ? `Hapus item penilaian "${pendingDelete.label}"?`
+            : `Hapus ${pendingDelete?.label || 'predikat'}?`
+        }
+        message="Item ini akan dihapus dari daftar rubrik. Jangan lupa klik Simpan Rubrik & Predikat agar perubahan tersimpan."
+        confirmLabel="Ya, Hapus"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          if (pendingDelete.type === 'item') {
+            removeItem(pendingDelete.id);
+          } else {
+            removeRule(pendingDelete.id);
+          }
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 };

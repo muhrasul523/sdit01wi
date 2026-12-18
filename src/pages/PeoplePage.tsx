@@ -8,6 +8,7 @@ import {
   sanitizePhoneDigits,
 } from '../utils/formatters';
 import { OnOffLabelToggle, SegmentedRadio } from '../components/ui/Toggles';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { TeacherManagerPanel } from '../components/teachers/TeacherManagerPanel';
 
 export const PeoplePage: React.FC = () => {
@@ -95,6 +96,12 @@ export const PeoplePage: React.FC = () => {
   const [sGender, setSGender] = useState<'L' | 'P'>('L');
   const [sParentWa, setSParentWa] = useState('');
   const [sActive, setSActive] = useState(true);
+
+  const [pendingDelete, setPendingDelete] = useState<
+    | { type: 'group'; id: string; name: string }
+    | { type: 'student'; id: string; name: string }
+    | null
+  >(null);
 
   const handleCaseToggle = (isCaps: boolean) => {
     const next = isCaps ? 'CAPS' : 'PROPER';
@@ -438,7 +445,7 @@ export const PeoplePage: React.FC = () => {
                               );
                               return;
                             }
-                            void deleteGroup(grp.id);
+                            setPendingDelete({ type: 'group', id: grp.id, name: grp.name });
                           }}
                           className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200/80 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                           aria-label={`Hapus ${grp.name}`}
@@ -557,7 +564,13 @@ export const PeoplePage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void deleteStudent(st.id)}
+                            onClick={() =>
+                              setPendingDelete({
+                                type: 'student',
+                                id: st.id,
+                                name: displayName,
+                              })
+                            }
                             className="flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200/80 dark:border-rose-900/50 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                             aria-label={`Hapus ${st.name}`}
                           >
@@ -843,6 +856,31 @@ export const PeoplePage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.type === 'group'
+            ? `Hapus kelompok "${pendingDelete.name}"?`
+            : `Hapus siswa "${pendingDelete?.name || ''}"?`
+        }
+        message={
+          pendingDelete?.type === 'group'
+            ? 'Kelompok/kelas ini akan dihapus secara permanen dari daftar.'
+            : 'Data siswa beserta catatan penilaiannya akan dihapus secara permanen.'
+        }
+        confirmLabel="Ya, Hapus"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          if (pendingDelete.type === 'group') {
+            void deleteGroup(pendingDelete.id);
+          } else {
+            void deleteStudent(pendingDelete.id);
+          }
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 };

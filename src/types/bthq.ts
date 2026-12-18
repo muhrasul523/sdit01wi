@@ -4,6 +4,12 @@ export type NameCaseMode = 'CAPS' | 'PROPER';
 
 export type AssessmentCategory = 'tilawah' | 'tahfidz' | 'aspek';
 
+export type SemesterType = 'Ganjil' | 'Genap';
+
+export type ReadingMethod = 'wafa' | 'dirosa_anak';
+
+export type RaporPaperSize = 'A4' | 'F4' | 'Letter';
+
 export interface TeacherUser {
   id: string;
   name: string;
@@ -13,6 +19,7 @@ export interface TeacherUser {
   halaqah: string;
   active: boolean;
   signatureUrl?: string; // Opsional: TTD pengajar Al-Qur'an (data URL / URL gambar)
+  reportDate?: string; // Opsional: Tanggal rapor khusus pilihan masing-masing guru
   createdAt: string;
 }
 
@@ -46,7 +53,7 @@ export interface PredicateRule {
   minScore: number;
   maxScore: number;
   label: string;
-  arabicLabel?: string; // e.g., ممتاز, جيد جدا, جيد, مقبول, ضعيف
+  arabicLabel?: string; // e.g., ممتاز, جيد جدا, جيد, مقبول, Belum Tuntas
   description: string;
 }
 
@@ -79,6 +86,20 @@ export interface TahfidzSurahEntry {
   customNote?: string;
 }
 
+export interface KhotScoreData {
+  /** Nilai per pasangan halaman: '1-2', '3-4', ..., '21-22'. Kosong = null (tidak dihitung rata-rata). */
+  pages: Record<string, number | null>;
+  /** Nilai ujian SAS 1 (Semester 1) / SAS 2 (Semester 2). */
+  sasScore: number | null;
+}
+
+export interface GemarTilawahData {
+  /** Jumlah tilawah per bulan (Juli-Nov untuk Ganjil, Jan-Mei untuk Genap). */
+  months: Record<string, number>;
+  /** Nilai tambah (default 0). */
+  plus: number;
+}
+
 export interface AspekScoreEntry {
   rubricId: string;
   score: number;
@@ -94,9 +115,12 @@ export interface StudentAssessment {
   subject: string;
   semester: string;
   academicYear: string;
-  tilawahLevel: string; // e.g., WAFA 4
+  readingMethod?: ReadingMethod; // 'wafa' | 'dirosa_anak'
+  tilawahLevel: string; // e.g., Wafa 4 / Dirosa Anak 2
   tilawahScores: TilawahScoreEntry[];
   tahfidzSurahs: TahfidzSurahEntry[];
+  khot?: KhotScoreData;
+  gemarTilawah?: GemarTilawahData;
   aspekScores: AspekScoreEntry[];
   notes: {
     wafaTarget: string;
@@ -121,6 +145,18 @@ export interface DriveFolderConfig {
   active: boolean;
 }
 
+export interface RaporLayoutSettings {
+  paperSize: RaporPaperSize;
+  marginTopMm: number;
+  marginBottomMm: number;
+  marginLeftMm: number;
+  marginRightMm: number;
+  indoFontFamily: string;
+  indoFontSizePt: number;
+  arabicFontFamily: string;
+  arabicFontSizePt: number;
+}
+
 export interface SchoolSettings {
   schoolName: string;
   arabicSchoolName: string;
@@ -129,10 +165,9 @@ export interface SchoolSettings {
   city: string;
   principalTitle: string;
   principalName: string;
-  principalNip: string;
   academicYear: string;
   arabicAcademicYear: string;
-  semester: 'Ganjil' | 'Genap';
+  semester: SemesterType;
   reportDate: string;
   kkm: number;
   tilawahBenchmark: number; // Nilai standar header kolom (mis. 95)
@@ -147,7 +182,10 @@ export interface SchoolSettings {
   ogImageUrl: string;
   canonicalUrl: string;
   nameCaseMode: NameCaseMode;
+  raporLayout: RaporLayoutSettings;
   rootDriveFolderId: string;
+  backupFolderId: string;
+  backupMaxFiles: number;
   driveFolders: DriveFolderConfig[];
   gasWebAppUrlOverride: string;
 }
@@ -158,7 +196,8 @@ export interface AppDatabase {
   students: StudentRecord[];
   rubricItems: RubricItem[];
   predicateRules: PredicateRule[];
-  assessments: Record<string, StudentAssessment>; // keyed by studentId
+  /** Keyed by `${studentId}__${semester}` (with legacy `studentId` fallback supported via helper) */
+  assessments: Record<string, StudentAssessment>;
   settings: SchoolSettings;
 }
 

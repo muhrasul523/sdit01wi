@@ -5,15 +5,17 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { SlidingPuzzleLoader } from './components/ui/Loaders';
 import { AppShell } from './components/layout/AppShell';
 import { LoginPage } from './pages/LoginPage';
+import { SemesterSelectPage } from './pages/SemesterSelectPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { GradingPage } from './pages/GradingPage';
+import { RekapPage } from './pages/RekapPage';
 import { RaporPage } from './pages/RaporPage';
 import { PeoplePage } from './pages/PeoplePage';
 import { RubricPage } from './pages/RubricPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 const AppRoutes: React.FC = () => {
-  const { currentUser, isBooting } = useApp();
+  const { currentUser, selectedSemester, isBooting } = useApp();
 
   if (isBooting) {
     return (
@@ -36,6 +38,10 @@ const AppRoutes: React.FC = () => {
     );
   }
 
+  if (!selectedSemester) {
+    return <SemesterSelectPage />;
+  }
+
   const isSuperadmin = currentUser.role === 'superadmin';
 
   return (
@@ -43,6 +49,7 @@ const AppRoutes: React.FC = () => {
       <Routes>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/grading" element={<GradingPage />} />
+        <Route path="/rekap" element={<RekapPage />} />
         <Route path="/rapor" element={<RaporPage />} />
         <Route path="/people" element={<PeoplePage />} />
         <Route

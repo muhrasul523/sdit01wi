@@ -1,6 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  Calendar,
+  Check,
   ClipboardEdit,
   CloudUpload,
   ExternalLink,
@@ -8,29 +10,48 @@ import {
   FileText,
   FolderKanban,
   Printer,
+  Save,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { gasApi } from '../services/gasApi';
 import {
+  DEFAULT_RAPOR_LAYOUT,
+  FIXED_CLOSING_NOTE,
+  inferReadingMethod,
+} from '../data/seedData';
+import {
   calculateAspekSummary,
   calculateSurahScore,
   calculateTahfidzSummary,
   calculateTilawahSummary,
+  findStudentAssessment,
+  formatIndonesianDateFromIso,
   formatPersonName,
   getPredicate,
   hasArabicChars,
+  parseIndonesianDateToIso,
+  resolveSyncedAspekScores,
 } from '../utils/formatters';
 import { DotsElasticLoader, StripedProgressBar } from '../components/ui/Loaders';
 import { OnOffLabelToggle } from '../components/ui/Toggles';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { RaporPaperSize } from '../types/bthq';
 
 type RaporControlTab = 'filter' | 'ttd';
+
+function getPageSizeCss(paperSize: RaporPaperSize): string {
+  if (paperSize === 'F4') return '215mm 330mm';
+  if (paperSize === 'Letter') return '216mm 279mm';
+  return '210mm 297mm'; // A4
+}
 
 export const RaporPage: React.FC = () => {
   const {
     db,
     currentUser,
+    activeSemester,
     effectiveGasUrl,
     saveAssessment,
     saveSchoolSettings,
@@ -42,10 +63,14 @@ export const RaporPage: React.FC = () => {
   const [archiveProgress, setArchiveProgress] = useState<number | null>(null);
   const [uploadingTtd, setUploadingTtd] = useState<'kepsek' | 'guru' | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('all');
+  const [confirmClearTtd, setConfirmClearTtd] = useState<'kepsek' | 'guru' | null>(null);
+  const [dateSavedNotice, setDateSavedNotice] = useState(false);
   const raporRef = useRef<HTMLDivElement | null>(null);
 
   const isSuperadmin = currentUser?.role === 'superadmin';
   const nameMode = db.settings.nameCaseMode;
+  const maxScore = db.settings.tilawahBenchmark || 95;
+  const layout = { ...DEFAULT_RAPOR_LAYOUT, ...(db.settings.raporLayout || {}) };
 
   const scopedGroups = useMemo(() => {
     const active = db.groups.filter((g) => g.active);
@@ -67,11 +92,38 @@ export const RaporPage: React.FC = () => {
 
   const selectedId = searchParams.get('student') || activeStudents[0]?.id || '';
   const student = activeStudents.find((s) => s.id === selectedId) || activeStudents[0];
-  const assessment = student ? db.assessments[student.id] : undefined;
-  const teacher = student
-    ? db.teachers.find((t) => t.id === student.teacherId) ||
-      (!isSuperadmin && currentUser?.role === 'guru' ? currentUser : undefined)
+  const assessment = student
+    ? findStudentAssessment(db.assessments, student.id, activeSemester)
     : undefined;
+
+  const teacher = useMemo(() => {
+    if (!student) return undefined;
+    return (
+      db.teachers.find((t) => t.id === student.teacherId) ||
+      (!isSuperadmin && currentUser?.role === 'guru'
+        ? db.teachers.find((t) => t.id === currentUser.id) || currentUser
+        : undefined)
+    );
+  }, [student, db.teachers, isSuperadmin, currentUser]);
+
+  // Per-teacher custom report date (falls back to school default reportDate)
+  const effectiveReportDate = teacher?.reportDate?.trim() || db.settings.reportDate || '';
+  const [reportDateInput, setReportDateInput] = useState<string>(effectiveReportDate);
+
+  useEffect(() => {
+    setReportDateInput(effectiveReportDate);
+  }, [effectiveReportDate, teacher?.id]);
+
+  const handleSaveReportDate = () => {
+    const cleaned = reportDateInput.trim();
+    if (teacher) {
+      void upsertTeacher({ ...teacher, reportDate: cleaned });
+    } else if (isSuperadmin) {
+      void saveSchoolSettings({ ...db.settings, reportDate: cleaned || db.settings.reportDate });
+    }
+    setDateSavedNotice(true);
+    window.setTimeout(() => setDateSavedNotice(false), 1500);
+  };
 
   const tilawahRubrics = useMemo(
     () =>
@@ -87,6 +139,14 @@ export const RaporPage: React.FC = () => {
         .filter((r) => r.category === 'aspek' && r.active)
         .sort((a, b) => a.order - b.order),
     [db.rubricItems]
+  );
+
+  const syncedAspekScores = useMemo(
+    () =>
+      assessment
+        ? resolveSyncedAspekScores(assessment, db.rubricItems, db.predicateRules, db.settings.kkm)
+        : [],
+    [assessment, db.rubricItems, db.predicateRules, db.settings.kkm]
   );
 
   const tilawahSummary = useMemo(
@@ -105,12 +165,11 @@ export const RaporPage: React.FC = () => {
   const aspekSummary = useMemo(
     () =>
       assessment
-        ? calculateAspekSummary(assessment.aspekScores, db.rubricItems, db.predicateRules)
+        ? calculateAspekSummary(syncedAspekScores, db.rubricItems, db.predicateRules)
         : null,
-    [assessment, db.rubricItems, db.predicateRules]
+    [assessment, syncedAspekScores, db.rubricItems, db.predicateRules]
   );
 
-  // Extract Tilawah Fashohah, Tajwid, Kelancaran scores cleanly for single-row official table
   const tilawahFashohah = useMemo(() => {
     if (!assessment) return 0;
     const rub = tilawahRubrics.find((r) => r.code === 'TIL_FASHOHAH') || tilawahRubrics[0];
@@ -129,7 +188,12 @@ export const RaporPage: React.FC = () => {
     return rub ? assessment.tilawahScores.find((s) => s.rubricId === rub.id)?.score ?? 0 : 0;
   }, [assessment, tilawahRubrics]);
 
-  const benchmark = db.settings.tilawahBenchmark || 95;
+  const readingMethod = assessment
+    ? inferReadingMethod(assessment.tilawahLevel, assessment.readingMethod)
+    : 'wafa';
+  const readingNoteHeader =
+    readingMethod === 'dirosa_anak' ? 'Bacaan Dirosa Anak :' : 'Bacaan Wafa :';
+
   const activeTeacherSignature =
     teacher?.signatureUrl || db.settings.defaultTeacherSignatureUrl || '';
   const activePrincipalSignature = db.settings.principalSignatureUrl || '';
@@ -176,7 +240,8 @@ export const RaporPage: React.FC = () => {
     e.target.value = '';
   };
 
-  const handleClearSignature = async (target: 'kepsek' | 'guru') => {
+  const executeClearSignature = async (target: 'kepsek' | 'guru') => {
+    setConfirmClearTtd(null);
     setUploadingTtd(target);
     try {
       if (target === 'kepsek') {
@@ -212,7 +277,7 @@ export const RaporPage: React.FC = () => {
     const pattern = folderCfg?.namingPattern || 'Rapor_BTHQ_{TAHUN}_{SEMESTER}_{KELAS}_{NAMA}.pdf';
     const fileName = pattern
       .replace('{TAHUN}', db.settings.academicYear.replace(/[/\s]+/g, '-'))
-      .replace('{SEMESTER}', db.settings.semester)
+      .replace('{SEMESTER}', activeSemester)
       .replace('{KELAS}', student.className)
       .replace('{NAMA}', student.name.replace(/\s+/g, '_'));
 
@@ -222,7 +287,7 @@ export const RaporPage: React.FC = () => {
         studentId: student.id,
         studentName: student.name,
         className: student.className,
-        semester: db.settings.semester,
+        semester: activeSemester,
         academicYear: db.settings.academicYear,
         fileName,
         folderKey: 'RAPOR_PDF',
@@ -261,8 +326,40 @@ export const RaporPage: React.FC = () => {
     );
   }
 
+  // Dynamic font & page CSS rules controlled by Superadmin
+  const pageSizeCss = getPageSizeCss(layout.paperSize);
+  const dynamicRaporStyles = `
+    .rapor-sheet-themed {
+      font-family: ${layout.indoFontFamily};
+      font-size: ${layout.indoFontSizePt}pt;
+    }
+    .rapor-sheet-themed .rapor-arabic {
+      font-family: ${layout.arabicFontFamily};
+      font-size: ${layout.arabicFontSizePt}pt;
+    }
+    .rapor-sheet-themed .rapor-arabic-sm {
+      font-family: ${layout.arabicFontFamily};
+      font-size: ${Math.max(8, layout.arabicFontSizePt - 1.5)}pt;
+    }
+    .rapor-sheet-themed .rapor-arabic-lg {
+      font-family: ${layout.arabicFontFamily};
+      font-size: ${layout.arabicFontSizePt + 2}pt;
+    }
+    @media print {
+      @page {
+        size: ${pageSizeCss};
+        margin: ${layout.marginTopMm}mm ${layout.marginRightMm}mm ${layout.marginBottomMm}mm ${layout.marginLeftMm}mm;
+      }
+      .rapor-sheet-themed {
+        padding: 0 !important;
+      }
+    }
+  `;
+
   return (
     <div className="space-y-4">
+      <style>{dynamicRaporStyles}</style>
+
       {/* Compact Tabbed Control Header */}
       <section className="no-print prism-glass rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-sky-200/60 dark:border-cyan-900/50 pb-3">
@@ -277,7 +374,7 @@ export const RaporPage: React.FC = () => {
               }`}
             >
               <FileText className="h-3.5 w-3.5" />
-              <span>Pilih Rapor &amp; Cetak</span>
+              <span>Pilih Rapor &amp; Tanggal</span>
             </button>
             <button
               type="button"
@@ -321,15 +418,15 @@ export const RaporPage: React.FC = () => {
               className="prism-cta inline-flex items-center gap-2 h-10 rounded-xl px-4 text-xs font-bold text-white cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <Printer className="h-4 w-4" />
-              <span>Cetak / PDF</span>
+              <span>Cetak / PDF ({layout.paperSize})</span>
             </button>
           </div>
         </div>
 
-        {/* TAB 1: PILIH KELOMPOK & SISWA (Strictly Aligned Grid) */}
+        {/* TAB 1: PILIH KELOMPOK, SISWA & TANGGAL RAPOR GURU */}
         {controlTab === 'filter' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
-            <div className="min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
+            <div className="md:col-span-3 min-w-0">
               <label
                 htmlFor="rapor-group-select"
                 className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
@@ -351,7 +448,7 @@ export const RaporPage: React.FC = () => {
               </select>
             </div>
 
-            <div className="min-w-0">
+            <div className="md:col-span-4 min-w-0">
               <label
                 htmlFor="rapor-student-select"
                 className="block text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
@@ -370,6 +467,45 @@ export const RaporPage: React.FC = () => {
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="md:col-span-5 min-w-0">
+              <label
+                htmlFor="rapor-date-text"
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-sky-100 mb-1.5 leading-4"
+              >
+                <Calendar className="h-3.5 w-3.5 text-sky-600 dark:text-cyan-400" />
+                <span>3. Tanggal Rapor ({db.settings.city})</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="rapor-date-text"
+                  type="text"
+                  value={reportDateInput}
+                  onChange={(e) => setReportDateInput(e.target.value)}
+                  placeholder="Contoh: 18 Desember 2026"
+                  className="prism-control flex-1 min-w-0 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-3 text-sm font-semibold text-slate-900 dark:text-sky-50 focus:border-sky-500 focus:outline-none"
+                />
+                <input
+                  type="date"
+                  aria-label="Pilih tanggal dari kalender"
+                  value={parseIndonesianDateToIso(reportDateInput)}
+                  onChange={(e) => {
+                    const formatted = formatIndonesianDateFromIso(e.target.value);
+                    if (formatted) setReportDateInput(formatted);
+                  }}
+                  className="prism-control w-11 shrink-0 rounded-xl border border-sky-200/80 dark:border-cyan-800/50 bg-white/90 dark:bg-slate-950/75 px-2 text-xs text-slate-700 dark:text-sky-100 cursor-pointer"
+                  title="Pilih dari kalender"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveReportDate}
+                  className="inline-flex items-center gap-1 h-11 shrink-0 rounded-xl border border-sky-300/80 dark:border-cyan-700/60 bg-sky-50/90 dark:bg-sky-950/60 px-3 text-xs font-bold text-sky-800 dark:text-cyan-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap"
+                >
+                  {dateSavedNotice ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
+                  <span>{dateSavedNotice ? 'Disimpan' : 'Simpan'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -428,7 +564,7 @@ export const RaporPage: React.FC = () => {
                       {activePrincipalSignature && (
                         <button
                           type="button"
-                          onClick={() => void handleClearSignature('kepsek')}
+                          onClick={() => setConfirmClearTtd('kepsek')}
                           className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -494,7 +630,7 @@ export const RaporPage: React.FC = () => {
                   {activeTeacherSignature && (
                     <button
                       type="button"
-                      onClick={() => void handleClearSignature('guru')}
+                      onClick={() => setConfirmClearTtd('guru')}
                       className="inline-flex items-center gap-1 h-9 rounded-xl border border-rose-200 dark:border-rose-900/50 px-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -537,10 +673,11 @@ export const RaporPage: React.FC = () => {
       {!assessment ? (
         <div className="prism-glass rounded-2xl p-8 sm:p-10 text-center space-y-3">
           <p className="text-base font-bold text-slate-900 dark:text-sky-50">
-            Nilai BTHQ untuk {formatPersonName(student.name, nameMode)} belum diisi.
+            Nilai BTHQ untuk {formatPersonName(student.name, nameMode)} (
+            {activeSemester === 'Ganjil' ? 'Semester 1' : 'Semester 2'}) belum diisi.
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Silakan lengkapi nilai Tilawah, Tahfidz, dan Aspek Pembelajaran terlebih dahulu.
+            Silakan lengkapi nilai Tilawah, Tahfidz, Nilai Khot, dan Gemar Tilawah terlebih dahulu.
           </p>
           <Link
             to={`/grading?student=${student.id}`}
@@ -551,20 +688,23 @@ export const RaporPage: React.FC = () => {
           </Link>
         </div>
       ) : (
-        /* OFFICIAL A4 BILINGUAL RAPOR DOCUMENT (Matches Screenshot Layout) */
+        /* OFFICIAL BILINGUAL RAPOR DOCUMENT */
         <div className="rapor-scroll-wrap overflow-x-auto pb-2">
           <article
             ref={raporRef}
-            className="rapor-sheet mx-auto min-w-[720px] max-w-[820px] rounded-2xl bg-white text-black border border-slate-300 shadow-xl p-6 sm:p-8 space-y-3.5 text-[12px] leading-snug"
+            style={{
+              padding: `${layout.marginTopMm}mm ${layout.marginRightMm}mm ${layout.marginBottomMm}mm ${layout.marginLeftMm}mm`,
+            }}
+            className="rapor-sheet rapor-sheet-themed mx-auto min-w-[720px] max-w-[820px] rounded-2xl bg-white text-black border border-slate-300 shadow-xl space-y-3.5 leading-snug"
           >
             {/* KOP SURAT 3 KOLOM BILINGUAL (Indonesia - Logo - Arab) */}
             <header className="grid grid-cols-[1fr_76px_1fr] items-center gap-2 border-b-[3px] border-double border-black pb-2.5">
               <div className="text-center leading-tight space-y-0.5">
-                <p className="font-bold text-[12px] tracking-tight uppercase">
+                <p className="font-bold tracking-tight uppercase">
                   LAPORAN HASIL BELAJAR AL-QUR&apos;AN
                 </p>
-                <p className="font-extrabold text-[12px] uppercase">{db.settings.schoolName}</p>
-                <p className="font-bold text-[11px] uppercase">
+                <p className="font-extrabold uppercase">{db.settings.schoolName}</p>
+                <p className="font-bold uppercase text-[0.92em]">
                   TAHUN PELAJARAN {db.settings.academicYear}
                 </p>
               </div>
@@ -578,10 +718,10 @@ export const RaporPage: React.FC = () => {
                 />
               </div>
 
-              <div className="font-arabic text-center leading-tight space-y-0.5" dir="rtl">
-                <p className="font-bold text-[15px]">كشف درجات تعليم القرآن</p>
-                <p className="font-bold text-[13px]">{db.settings.arabicSchoolName}</p>
-                <p className="font-bold text-[13px]">
+              <div className="rapor-arabic text-center leading-tight space-y-0.5" dir="rtl">
+                <p className="font-bold rapor-arabic-lg">كشف درجات تعليم القرآن</p>
+                <p className="font-bold">{db.settings.arabicSchoolName}</p>
+                <p className="font-bold">
                   السنة الدراسية {db.settings.arabicAcademicYear || db.settings.academicYear}
                 </p>
               </div>
@@ -589,7 +729,7 @@ export const RaporPage: React.FC = () => {
 
             {/* IDENTITAS SISWA */}
             <section className="pt-0.5">
-              <table className="w-full text-[12px] font-bold">
+              <table className="w-full font-bold">
                 <tbody>
                   <tr>
                     <td className="w-24 py-0.5">NAMA</td>
@@ -604,7 +744,9 @@ export const RaporPage: React.FC = () => {
                   <tr>
                     <td className="py-0.5">SEMESTER</td>
                     <td className="py-0.5">:</td>
-                    <td className="py-0.5 uppercase">{db.settings.semester}</td>
+                    <td className="py-0.5 uppercase">
+                      {activeSemester === 'Ganjil' ? '1 / GANJIL' : '2 / GENAP'}
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -612,13 +754,13 @@ export const RaporPage: React.FC = () => {
 
             {/* 1. TILAWAH / MENGAJI */}
             <section className="space-y-1">
-              <div className="flex items-baseline justify-between font-bold text-[12px]">
+              <div className="flex items-baseline justify-between font-bold">
                 <span>1. TILAWAH / MENGAJI</span>
-                <span className="font-arabic text-[14px]" dir="rtl">
+                <span className="rapor-arabic" dir="rtl">
                   (تلاوة)
                 </span>
               </div>
-              <table className="w-full border-collapse border border-black text-center text-[11.5px]">
+              <table className="w-full border-collapse border border-black text-center text-[0.95em]">
                 <thead>
                   <tr className="rapor-cyan-head font-bold">
                     <th rowSpan={2} className="border border-black px-1.5 py-1 w-9">
@@ -626,32 +768,32 @@ export const RaporPage: React.FC = () => {
                     </th>
                     <th rowSpan={2} className="border border-black px-2 py-1 w-32">
                       <div>Level Bacaan</div>
-                      <div className="font-arabic text-[12px]">(مستوى)</div>
+                      <div className="rapor-arabic-sm">(مستوى)</div>
                     </th>
                     <th className="border border-black px-1.5 py-1 w-20">
                       <div>Fashohah</div>
-                      <div className="font-arabic text-[11px]">(فصاحة)</div>
+                      <div className="rapor-arabic-sm">(فصاحة)</div>
                     </th>
                     <th className="border border-black px-1.5 py-1 w-20">
                       <div>Tajwid</div>
-                      <div className="font-arabic text-[11px]">(تجويد)</div>
+                      <div className="rapor-arabic-sm">(تجويد)</div>
                     </th>
                     <th className="border border-black px-1.5 py-1 w-22">
                       <div>Kelancaran</div>
-                      <div className="font-arabic text-[11px]">(القراءة)</div>
+                      <div className="rapor-arabic-sm">(القراءة)</div>
                     </th>
                     <th colSpan={2} className="border border-black px-1.5 py-1">
                       Nilai
                     </th>
                     <th rowSpan={2} className="border border-black px-2 py-1 w-36">
                       <div>Keterangan</div>
-                      <div className="font-arabic text-[12px]">(تقدير)</div>
+                      <div className="rapor-arabic-sm">(تقدير)</div>
                     </th>
                   </tr>
                   <tr className="rapor-cyan-head font-bold">
-                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
-                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
-                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
+                    <th className="border border-black py-0.5 font-score">{maxScore}</th>
+                    <th className="border border-black py-0.5 font-score">{maxScore}</th>
+                    <th className="border border-black py-0.5 font-score">{maxScore}</th>
                     <th className="border border-black px-2 py-0.5 w-14">Angka</th>
                     <th className="border border-black px-2 py-0.5 w-12">Huruf</th>
                   </tr>
@@ -660,7 +802,7 @@ export const RaporPage: React.FC = () => {
                   <tr>
                     <td className="border border-black py-1 font-score">1</td>
                     <td className="border border-black px-2 py-1 font-semibold">
-                      {assessment.tilawahLevel || 'WAFA'}
+                      {assessment.tilawahLevel || 'Wafa 1'}
                     </td>
                     <td className="border border-black py-1 font-score">{tilawahFashohah}</td>
                     <td className="border border-black py-1 font-score">{tilawahTajwid}</td>
@@ -679,8 +821,8 @@ export const RaporPage: React.FC = () => {
                           <span
                             className={
                               hasArabicChars(ket)
-                                ? 'font-arabic text-[13px] font-bold'
-                                : 'text-[11px] font-bold'
+                                ? 'rapor-arabic font-bold'
+                                : 'font-bold text-[0.92em]'
                             }
                           >
                             {ket}
@@ -695,13 +837,13 @@ export const RaporPage: React.FC = () => {
 
             {/* 2. TAHFIDZ / HAFALAN */}
             <section className="space-y-1">
-              <div className="flex items-baseline justify-between font-bold text-[12px]">
+              <div className="flex items-baseline justify-between font-bold">
                 <span>2. TAHFIDZ / HAFALAN</span>
-                <span className="font-arabic text-[14px]" dir="rtl">
+                <span className="rapor-arabic" dir="rtl">
                   (تحفيظ)
                 </span>
               </div>
-              <table className="w-full border-collapse border border-black text-center text-[11.5px]">
+              <table className="w-full border-collapse border border-black text-center text-[0.95em]">
                 <thead>
                   <tr className="rapor-cyan-head font-bold">
                     <th rowSpan={2} className="border border-black px-1.5 py-1 w-9">
@@ -709,32 +851,32 @@ export const RaporPage: React.FC = () => {
                     </th>
                     <th rowSpan={2} className="border border-black px-2 py-1 w-32">
                       <div>Surah</div>
-                      <div className="font-arabic text-[12px]">(سورة)</div>
+                      <div className="rapor-arabic-sm">(سورة)</div>
                     </th>
                     <th className="border border-black px-1.5 py-1 w-20">
                       <div>Fashohah</div>
-                      <div className="font-arabic text-[11px]">(فصاحة)</div>
+                      <div className="rapor-arabic-sm">(فصاحة)</div>
                     </th>
                     <th className="border border-black px-1.5 py-1 w-20">
                       <div>Tajwid</div>
-                      <div className="font-arabic text-[11px]">(تجويد)</div>
+                      <div className="rapor-arabic-sm">(تجويد)</div>
                     </th>
                     <th className="border border-black px-1.5 py-1 w-22">
                       <div>Kelancaran</div>
-                      <div className="font-arabic text-[11px]">(إتقان الحفظ)</div>
+                      <div className="rapor-arabic-sm">(إتقان الحفظ)</div>
                     </th>
                     <th colSpan={2} className="border border-black px-1.5 py-1">
                       Nilai
                     </th>
                     <th rowSpan={2} className="border border-black px-2 py-1 w-36">
                       <div>Keterangan</div>
-                      <div className="font-arabic text-[12px]">(تقدير)</div>
+                      <div className="rapor-arabic-sm">(تقدير)</div>
                     </th>
                   </tr>
                   <tr className="rapor-cyan-head font-bold">
-                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
-                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
-                    <th className="border border-black py-0.5 font-score">{benchmark}</th>
+                    <th className="border border-black py-0.5 font-score">{maxScore}</th>
+                    <th className="border border-black py-0.5 font-score">{maxScore}</th>
+                    <th className="border border-black py-0.5 font-score">{maxScore}</th>
                     <th className="border border-black px-2 py-0.5 w-14">Angka</th>
                     <th className="border border-black px-2 py-0.5 w-12">Huruf</th>
                   </tr>
@@ -742,10 +884,7 @@ export const RaporPage: React.FC = () => {
                 <tbody>
                   {assessment.tahfidzSurahs.length === 0 ? (
                     <tr>
-                      <td
-                        colSpan={8}
-                        className="border border-black py-2 text-slate-500 italic"
-                      >
+                      <td colSpan={8} className="border border-black py-2 text-slate-500 italic">
                         Belum ada data surah hafalan yang diinput.
                       </td>
                     </tr>
@@ -756,7 +895,7 @@ export const RaporPage: React.FC = () => {
                       return (
                         <tr key={sur.id}>
                           <td className="border border-black py-1 font-score">{idx + 1}</td>
-                          <td className="border border-black px-2 py-1 font-arabic text-[13px] font-bold">
+                          <td className="border border-black px-2 py-1 rapor-arabic font-bold">
                             {sur.surahName}
                           </td>
                           <td className="border border-black py-1 font-score">{sur.fashohah}</td>
@@ -771,8 +910,8 @@ export const RaporPage: React.FC = () => {
                                 <span
                                   className={
                                     hasArabicChars(ket)
-                                      ? 'font-arabic text-[13px] font-bold'
-                                      : 'text-[11px] font-bold'
+                                      ? 'rapor-arabic font-bold'
+                                      : 'font-bold text-[0.92em]'
                                   }
                                 >
                                   {ket}
@@ -801,9 +940,7 @@ export const RaporPage: React.FC = () => {
                         return (
                           <span
                             className={
-                              hasArabicChars(ket)
-                                ? 'font-arabic text-[13px]'
-                                : 'text-[11px]'
+                              hasArabicChars(ket) ? 'rapor-arabic' : 'text-[0.92em]'
                             }
                           >
                             {ket}
@@ -818,13 +955,13 @@ export const RaporPage: React.FC = () => {
 
             {/* 3. ASPEK PEMBELAJARAN AL-QUR'AN */}
             <section className="space-y-1">
-              <div className="flex items-baseline justify-between font-bold text-[12px]">
+              <div className="flex items-baseline justify-between font-bold">
                 <span>3. ASPEK PEMBELAJARAN AL-QUR&apos;AN</span>
-                <span className="font-arabic text-[14px]" dir="rtl">
+                <span className="rapor-arabic" dir="rtl">
                   (جوانب تعليم القرآن)
                 </span>
               </div>
-              <table className="w-full border-collapse border border-black text-center text-[11.5px]">
+              <table className="w-full border-collapse border border-black text-center text-[0.95em]">
                 <thead>
                   <tr className="rapor-cyan-head font-bold">
                     <th rowSpan={2} className="border border-black px-1.5 py-1 w-9">
@@ -832,14 +969,14 @@ export const RaporPage: React.FC = () => {
                     </th>
                     <th rowSpan={2} className="border border-black px-3 py-1">
                       <div>Item Penilaian</div>
-                      <div className="font-arabic text-[12px]">(عناصر التقييم)</div>
+                      <div className="rapor-arabic-sm">(عناصر التقييم)</div>
                     </th>
                     <th colSpan={2} className="border border-black px-2 py-1 w-28">
                       Nilai
                     </th>
                     <th rowSpan={2} className="border border-black px-2 py-1 w-40">
                       <div>Keterangan</div>
-                      <div className="font-arabic text-[12px]">(تقدير)</div>
+                      <div className="rapor-arabic-sm">(تقدير)</div>
                     </th>
                   </tr>
                   <tr className="rapor-cyan-head font-bold">
@@ -849,7 +986,7 @@ export const RaporPage: React.FC = () => {
                 </thead>
                 <tbody>
                   {aspekRubrics.map((rub, idx) => {
-                    const entry = assessment.aspekScores.find((s) => s.rubricId === rub.id);
+                    const entry = syncedAspekScores.find((s) => s.rubricId === rub.id);
                     const isNA = Boolean(entry?.notApplicable);
                     const val = entry?.score ?? 0;
                     const pred = getPredicate(val, db.predicateRules);
@@ -860,7 +997,7 @@ export const RaporPage: React.FC = () => {
                           <div className="flex items-center justify-between gap-2">
                             <span>{rub.name}</span>
                             {rub.arabicName && (
-                              <span className="font-arabic text-[13px]" dir="rtl">
+                              <span className="rapor-arabic" dir="rtl">
                                 ({rub.arabicName})
                               </span>
                             )}
@@ -874,7 +1011,7 @@ export const RaporPage: React.FC = () => {
                         </td>
                         <td className="border border-black px-2 py-1">
                           {isNA ? (
-                            <span className="text-[11px]">
+                            <span className="text-[0.92em]">
                               {entry?.customNote?.trim() || rub.defaultNote || '—'}
                             </span>
                           ) : (
@@ -884,8 +1021,8 @@ export const RaporPage: React.FC = () => {
                                 <span
                                   className={
                                     hasArabicChars(ket)
-                                      ? 'font-arabic text-[13px] font-bold'
-                                      : 'text-[11px] font-bold'
+                                      ? 'rapor-arabic font-bold'
+                                      : 'font-bold text-[0.92em]'
                                   }
                                 >
                                   {ket}
@@ -924,9 +1061,7 @@ export const RaporPage: React.FC = () => {
                         return (
                           <span
                             className={
-                              hasArabicChars(ket)
-                                ? 'font-arabic text-[13px]'
-                                : 'text-[11px]'
+                              hasArabicChars(ket) ? 'rapor-arabic' : 'text-[0.92em]'
                             }
                           >
                             {ket}
@@ -941,18 +1076,18 @@ export const RaporPage: React.FC = () => {
 
             {/* 4. CATATAN PEMBELAJARAN AL-QUR'AN */}
             <section className="space-y-1">
-              <div className="flex items-baseline justify-between font-bold text-[12px]">
+              <div className="flex items-baseline justify-between font-bold">
                 <span>4. CATATAN PEMBELAJARAN AL-QUR&apos;AN</span>
-                <span className="font-arabic text-[14px]" dir="rtl">
+                <span className="rapor-arabic" dir="rtl">
                   (ملاحظات تعليم القرآن)
                 </span>
               </div>
               <div className="border border-black">
-                <div className="grid grid-cols-2 border-b border-black font-bold text-center text-[11.5px]">
-                  <div className="py-1 border-r border-black">Bacaan Wafa :</div>
+                <div className="grid grid-cols-2 border-b border-black font-bold text-center text-[0.95em]">
+                  <div className="py-1 border-r border-black">{readingNoteHeader}</div>
                   <div className="py-1">Hafalan :</div>
                 </div>
-                <div className="grid grid-cols-2 border-b border-black text-[11.5px]">
+                <div className="grid grid-cols-2 border-b border-black text-[0.95em]">
                   <div className="p-2 border-r border-black space-y-1.5">
                     <div className="grid grid-cols-[62px_10px_1fr] items-start">
                       <span className="font-bold">Target</span>
@@ -978,20 +1113,19 @@ export const RaporPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
-                <div className="px-4 py-2 text-center italic text-[11.5px]">
-                  {assessment.notes.closingNote ||
-                    'Alhamdulillah, ananda telah berusaha dengan baik. Semoga Allah mudahkan pencapaian target berikutnya. Barakallahu fiik.'}
+                <div className="px-4 py-2 text-center italic text-[0.95em]">
+                  {FIXED_CLOSING_NOTE}
                 </div>
               </div>
             </section>
 
-            {/* TANDA TANGAN 3 KOLOM (TTD Kepsek & Pengajar Opsional) */}
-            <footer className="pt-3 grid grid-cols-3 gap-4 text-[11.5px]">
+            {/* TANDA TANGAN 3 KOLOM (Tanpa NIY, TTD Kepsek & Pengajar Opsional) */}
+            <footer className="pt-3 grid grid-cols-3 gap-4 text-[0.95em]">
               {/* Kolom 1: Kepala Satuan Pendidikan */}
               <div className="flex flex-col justify-between min-h-[126px]">
                 <div className="leading-tight font-bold">
                   <p>
-                    {db.settings.city}, {db.settings.reportDate}
+                    {db.settings.city}, {reportDateInput.trim() || db.settings.reportDate}
                   </p>
                   <p>Mengetahui:</p>
                   <p>{db.settings.principalTitle || 'Kepala Satuan Pendidikan'}</p>
@@ -1010,9 +1144,6 @@ export const RaporPage: React.FC = () => {
 
                 <div>
                   <p className="font-bold underline">{db.settings.principalName}</p>
-                  {db.settings.principalNip && (
-                    <p className="text-[10.5px] font-score">{db.settings.principalNip}</p>
-                  )}
                 </div>
               </div>
 
@@ -1055,6 +1186,24 @@ export const RaporPage: React.FC = () => {
           </article>
         </div>
       )}
+
+      {/* Confirm Dialog for deleting TTD */}
+      <ConfirmDialog
+        open={confirmClearTtd !== null}
+        title={
+          confirmClearTtd === 'kepsek'
+            ? 'Hapus TTD Kepala Sekolah?'
+            : 'Hapus TTD Pengajar Al-Qur\'an?'
+        }
+        message="Gambar tanda tangan akan dihapus dari tampilan rapor. Anda tetap dapat mengunggahnya kembali kapan saja."
+        confirmLabel="Ya, Hapus TTD"
+        onCancel={() => setConfirmClearTtd(null)}
+        onConfirm={() => {
+          if (confirmClearTtd) {
+            void executeClearSignature(confirmClearTtd);
+          }
+        }}
+      />
     </div>
   );
 };

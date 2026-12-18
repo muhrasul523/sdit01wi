@@ -254,4 +254,23 @@ export const gasApi = {
     }
     return postToService<Partial<AppDatabase>>(gasUrl, 'syncAllData', payload);
   },
+
+  async runManualBackup(
+    gasUrl: string,
+    backupFolderId?: string,
+    maxFiles?: number
+  ): Promise<ApiResponse<{ fileId: string; fileName: string; fileUrl: string; totalBackups: number }>> {
+    if (!gasUrl) {
+      return {
+        ok: false,
+        connected: false,
+        message: 'Masukkan URL Web App Google Apps Script terlebih dahulu.',
+      };
+    }
+    return postToService<{ fileId: string; fileName: string; fileUrl: string; totalBackups: number }>(
+      gasUrl,
+      'runManualBackup',
+      { backupFolderId, maxFiles }
+    );
+  },
 };
